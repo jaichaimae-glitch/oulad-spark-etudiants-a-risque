@@ -10,3 +10,6 @@ spark-warehouse/
 metastore_db/
 derby.log
 *.zip
+outputs/predictions/*
+!outputs/predictions/.gitkeep
+outputs/metriques.csv
