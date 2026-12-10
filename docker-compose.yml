@@ -1,0 +1,21 @@
+services:
+  spark:
+    image: jupyter/pyspark-notebook:spark-3.5.0
+    container_name: oulad-spark
+    ports:
+      - "8888:8888"
+      - "4040:4040"
+    volumes:
+      - ./:/home/jovyan/work
+    environment:
+      - JUPYTER_ENABLE_LAB=yes
+    command: start-notebook.py --NotebookApp.token=''
+  dashboard:
+    image: python:3.11-slim
+    container_name: oulad-dashboard
+    working_dir: /app
+    volumes:
+      - ./:/app
+    ports:
+      - "8501:8501"
+    command: sh -c "pip install -q -r dashboard/requirements.txt && streamlit run dashboard/app.py --server.address=0.0.0.0"

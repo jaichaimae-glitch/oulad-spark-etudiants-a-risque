@@ -1,0 +1,41 @@
+# Détection précoce des étudiants à risque avec Spark
+
+Projet Big Data en binôme (décembre 2026). Auteur : JAI Chaimae.
+
+Pipeline PySpark qui repère, à 2, 4 et 8 semaines du début d'un module, les étudiants à risque d'échec ou d'abandon, à partir du jeu de données [OULAD](https://analyse.kmi.open.ac.uk/open_dataset).
+
+## Architecture
+
+```
+CSV OULAD -> Ingestion (schémas explicites) -> Parquet -> Indicateurs S2/S4/S8 (Spark SQL)
+          -> Modèles MLlib (régression logistique, Random Forest) -> Prédictions CSV -> Streamlit
+```
+
+## Démarrage
+
+```bash
+# 1. Télécharger OULAD et décompresser les 7 CSV dans data/raw/
+# 2. Lancer Spark + Jupyter
+docker compose up -d
+# Jupyter : http://localhost:8888
+```
+
+## Structure
+
+| Dossier | Contenu |
+| --- | --- |
+| `data/raw/` | CSV OULAD bruts (non versionnés) |
+| `data/parquet/` | Tables nettoyées (non versionnées) |
+| `data/features/` | Indicateurs S2, S4, S8 (non versionnés) |
+| `notebooks/` | Exploration et expériences |
+| `src/` | Code du pipeline (ingestion, indicateurs, modèles) |
+| `outputs/predictions/` | Prédictions exportées en CSV |
+| `dashboard/` | Application Streamlit |
+| `docs/` | Rapport et présentation |
+
+## Règles du projet
+
+- Les indicateurs n'utilisent que les données antérieures à la date de prédiction.
+- Les étudiants déjà désinscrits à cette date sont exclus.
+- Entraînement sur les sessions 2013, test sur les sessions 2014.
+- Métriques : rappel, précision, F1-score, AUC.

@@ -1,0 +1,11 @@
+data/raw/*
+data/parquet/*
+data/features/*
+!data/**/.gitkeep
+__pycache__/
+.ipynb_checkpoints/
+*.pyc
+.env
+spark-warehouse/
+metastore_db/
+derby.log
