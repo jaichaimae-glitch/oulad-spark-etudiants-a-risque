@@ -16,15 +16,18 @@ NUMERIQUES = ["num_of_prev_attempts", "studied_credits", "date_registration",
               "clics_total", "jours_actifs", "clics_derniere_semaine",
               "clics_forum", "clics_contenu", "clics_quiz", "clics_ressource", "clics_accueil",
               "jours_depuis_derniere_activite", "nb_devoirs_dus", "nb_devoirs_rendus",
-              "nb_retards", "nb_devoirs_manquants", "note_moyenne"]
+              "nb_retards", "nb_devoirs_manquants", "note_moyenne", "a_une_note"]
+A_IMPUTER = ["date_registration"]
 
 
 def preparation():
     idx = [StringIndexer(inputCol=c, outputCol=f"{c}_idx", handleInvalid="keep") for c in CATEGORIELLES]
     ohe = OneHotEncoder(inputCols=[f"{c}_idx" for c in CATEGORIELLES],
                         outputCols=[f"{c}_ohe" for c in CATEGORIELLES], handleInvalid="keep")
-    imp = Imputer(inputCols=NUMERIQUES, outputCols=[f"{c}_imp" for c in NUMERIQUES], strategy="median")
-    vec = VectorAssembler(inputCols=[f"{c}_ohe" for c in CATEGORIELLES] + [f"{c}_imp" for c in NUMERIQUES],
+    # Seule date_registration est complétée par la médiane ; note_moyenne est traitée dans preparer_donnees
+    imp = Imputer(inputCols=A_IMPUTER, outputCols=[f"{c}_imp" for c in A_IMPUTER], strategy="median")
+    autres = [c for c in NUMERIQUES if c not in A_IMPUTER]
+    vec = VectorAssembler(inputCols=[f"{c}_ohe" for c in CATEGORIELLES] + [f"{c}_imp" for c in A_IMPUTER] + autres,
                           outputCol="features_brutes")
     return idx + [ohe, imp, vec]
 
@@ -38,6 +41,13 @@ def pipeline(algo):
         etapes += [RandomForestClassifier(featuresCol="features_brutes", labelCol="label",
                                           numTrees=200, maxDepth=10, seed=SEED)]
     return Pipeline(stages=etapes)
+
+
+def preparer_donnees(df):
+    """note_moyenne est vide tant qu'aucun devoir n'est rendu (souvent le cas à S2) :
+    on la met à 0 et on ajoute un indicateur a_une_note (1 si une note existe)."""
+    return (df.withColumn("a_une_note", F.col("note_moyenne").isNotNull().cast("int"))
+              .fillna({"note_moyenne": 0.0}))
 
 
 def evaluer(pred):
@@ -55,7 +65,7 @@ def evaluer(pred):
 
 
 def entrainer_et_evaluer(spark, semaines, algo):
-    df = spark.read.parquet(f"{FEATURES_DIR}/S{semaines}")
+    df = preparer_donnees(spark.read.parquet(f"{FEATURES_DIR}/S{semaines}"))
     train = df.filter(F.col("code_presentation").isin(TRAIN_PRESENTATIONS))
     test = df.filter(F.col("code_presentation").isin(TEST_PRESENTATIONS))
     modele = pipeline(algo).fit(train)
