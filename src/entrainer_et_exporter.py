@@ -6,7 +6,8 @@ il part des tables d'indicateurs déjà présentes (factices ou réelles).
 Usage (dans le conteneur) : spark-submit --driver-memory 4g src/entrainer_et_exporter.py
 """
 from config import HORIZONS
-from export import ecrire_variables, exporter_metriques, exporter_predictions, exporter_variables
+from export import (ecrire_variables, exporter_explications, exporter_metriques,
+                    exporter_predictions, exporter_variables)
 from modeles import entrainer_et_evaluer
 from spark_session import get_spark
 
@@ -19,11 +20,13 @@ def main():
             modele, pred, m = entrainer_et_evaluer(spark, semaines, algo)
             exporter_predictions(pred, semaines, algo)
             variables += exporter_variables(modele, pred, semaines, algo)
+            if algo == "regression_logistique":
+                exporter_explications(modele, pred, semaines)
             metriques.append({"horizon_semaines": semaines, "modele": algo, **m})
             print(f"S{semaines} {algo}: AUC={m['auc']:.3f} rappel={m['rappel']:.3f}")
     exporter_metriques(metriques)
     ecrire_variables(variables)
-    print("Résultats dans outputs/ : predictions/, metriques.csv, variables.csv")
+    print("Résultats dans outputs/ : predictions/, explications/, metriques.csv, variables.csv")
     spark.stop()
 
 

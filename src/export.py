@@ -11,6 +11,7 @@ from pyspark.sql import functions as F
 from config import METRICS_PATH, PREDICTIONS_DIR
 
 VARIABLES_PATH = "outputs/variables.csv"
+EXPLICATIONS_DIR = "outputs/explications"
 
 
 def exporter_predictions(pred, semaines, algo):
@@ -59,3 +60,33 @@ def ecrire_variables(lignes):
         w = csv.DictWriter(f, fieldnames=["horizon_semaines", "modele", "variable", "mesure", "valeur"])
         w.writeheader()
         w.writerows(lignes)
+
+
+def exporter_explications(modele, pred, semaines, n=3):
+    """Amélioration 1 - Les n raisons principales du risque de chaque étudiant (régression logistique).
+
+    Dans la régression logistique, le score d'un étudiant est la somme des contributions
+    poids_j x z_j, où z_j est la variable j centrée-réduite (écart à l'étudiant moyen).
+    Une contribution positive pousse vers « à risque ». On garde les n plus fortes.
+    Tout est fait avec des fonctions intégrées de Spark (pas d'UDF), comme le recommande le cours.
+    """
+    noms = noms_des_variables(pred)
+    poids = modele.stages[-1].coefficients.toArray().tolist()
+    z = vector_to_array("features")
+    elements = F.transform(
+        F.sequence(F.lit(0), F.lit(len(noms) - 1)),
+        lambda i: F.struct(
+            (z[i] * F.element_at(F.array(*[F.lit(w) for w in poids]), i + 1)).alias("contribution"),
+            F.element_at(F.array(*[F.lit(nm) for nm in noms]), i + 1).alias("variable"),
+            z[i].alias("z")))
+    # Tri décroissant sur la contribution (premier champ de la structure), puis les n premières positives
+    top = F.slice(F.filter(F.sort_array(elements, asc=False), lambda e: e["contribution"] > 0), 1, n)
+    sortie = pred.select(F.lit(semaines).alias("horizon_semaines"), "code_module", "code_presentation",
+                         "id_student", top.alias("top"))
+    for k in range(n):
+        e = F.col("top")[k]
+        sortie = (sortie.withColumn(f"raison_{k + 1}", e["variable"])
+                        .withColumn(f"contribution_{k + 1}", F.round(e["contribution"], 3))
+                        .withColumn(f"ecart_{k + 1}", F.round(e["z"], 2)))
+    (sortie.drop("top").coalesce(1).write.mode("overwrite").option("header", True)
+     .csv(f"{EXPLICATIONS_DIR}/S{semaines}"))

@@ -15,6 +15,56 @@ RACINE = Path(__file__).resolve().parent.parent
 PREDICTIONS = RACINE / "outputs" / "predictions"
 METRIQUES = RACINE / "outputs" / "metriques.csv"
 VARIABLES = RACINE / "outputs" / "variables.csv"
+EXPLICATIONS = RACINE / "outputs" / "explications"
+
+# Amélioration 1 : traduire les variables du modèle en raisons lisibles et en actions pour le tuteur
+LIBELLES = {
+    "jours_actifs": ("Jours de connexion", "activite"),
+    "clics_total": ("Clics sur la plateforme", "activite"),
+    "clics_derniere_semaine": ("Activité de la dernière semaine", "activite"),
+    "jours_depuis_derniere_activite": ("Jours depuis la dernière connexion", "activite"),
+    "clics_contenu": ("Consultation des contenus du cours", "activite"),
+    "clics_ressource": ("Ressources consultées", "activite"),
+    "clics_accueil": ("Visites de la page d'accueil", "activite"),
+    "clics_forum": ("Participation au forum", "forum"),
+    "clics_quiz": ("Quiz réalisés", "devoirs"),
+    "nb_devoirs_dus": ("Devoirs déjà dus", "devoirs"),
+    "nb_devoirs_rendus": ("Devoirs rendus", "devoirs"),
+    "nb_devoirs_manquants": ("Devoirs non rendus", "devoirs"),
+    "nb_retards": ("Devoirs rendus en retard", "devoirs"),
+    "note_moyenne": ("Note moyenne", "notes"),
+    "a_une_note": ("Au moins une note obtenue", "notes"),
+    "date_registration": ("Date d'inscription", "inscription"),
+    "num_of_prev_attempts": ("Tentatives précédentes du module", "parcours"),
+    "studied_credits": ("Crédits suivis en parallèle", "parcours"),
+}
+CATEGORIES = {
+    "code_module": ("Module", "module"), "gender": ("Genre", "profil"), "region": ("Région", "profil"),
+    "highest_education": ("Niveau d'études", "profil"), "imd_band": ("Indice de défavorisation", "profil"),
+    "age_band": ("Tranche d'âge", "profil"), "disability": ("Handicap déclaré", "profil"),
+}
+ACTIONS = {
+    "activite": "Contacter l'étudiant (message ou appel) pour comprendre la baisse d'activité",
+    "devoirs": "Rappeler les échéances et proposer un accompagnement pour les devoirs",
+    "notes": "Proposer du tutorat sur les notions des premiers devoirs",
+    "forum": "Encourager la participation au forum ou à un groupe d'entraide",
+    "inscription": "Proposer une séance d'accueil ou de rattrapage du début de module",
+    "parcours": "Vérifier la charge de travail et orienter vers le conseil pédagogique",
+    "module": "Signaler au responsable du module, où le risque est plus élevé",
+    "profil": "Orienter vers les services d'accompagnement adaptés",
+}
+
+
+def traduire(variable, ecart):
+    """Variable du modèle + écart à la moyenne -> (raison lisible, famille d'action)."""
+    if variable in LIBELLES:
+        libelle, famille = LIBELLES[variable]
+        return f"{libelle} {'en dessous' if ecart < 0 else 'au-dessus'} de la moyenne", famille
+    for prefixe, (libelle, famille) in CATEGORIES.items():
+        if variable.startswith(prefixe + "_ohe_"):
+            valeur = variable[len(prefixe) + 5:]
+            return (f"{libelle} : {valeur}" if ecart > 0 else f"{libelle} autre que {valeur}"), famille
+    return variable, "profil"
 
 NOMS_MODELES = {"regression_logistique": "Régression logistique", "random_forest": "Random Forest"}
 NOMS_METRIQUES = {"rappel": "Rappel", "precision": "Précision", "f1": "F1", "auc": "AUC"}
@@ -32,6 +82,28 @@ def charger_predictions():
         return pd.DataFrame()
     df = pd.concat((pd.read_csv(f) for f in fichiers), ignore_index=True)
     df["nom_modele"] = df["modele"].map(NOMS_MODELES)
+    return df
+
+
+@st.cache_data
+def charger_explications():
+    fichiers = glob.glob(str(EXPLICATIONS / "*" / "part-*.csv"))
+    if not fichiers:
+        return pd.DataFrame()
+    df = pd.concat((pd.read_csv(f) for f in fichiers), ignore_index=True)
+    for k in (1, 2, 3):
+        trad = [traduire(v, e) if isinstance(v, str) else (None, None)
+                for v, e in zip(df[f"raison_{k}"], df[f"ecart_{k}"])]
+        df[f"texte_{k}"] = [t for t, _ in trad]
+        df[f"famille_{k}"] = [f for _, f in trad]
+    df["raisons"] = df[["texte_1", "texte_2", "texte_3"]].apply(
+        lambda r: " ; ".join(x for x in r if isinstance(x, str)), axis=1)
+    # Action : celle de la première raison qui ne relève pas du profil (sur laquelle on peut agir)
+    def action(r):
+        familles = [r[f"famille_{k}"] for k in (1, 2, 3) if isinstance(r[f"famille_{k}"], str)]
+        utiles = [f for f in familles if f != "profil"] or familles
+        return ACTIONS.get(utiles[0], "") if utiles else ""
+    df["action"] = df.apply(action, axis=1)
     return df
 
 
@@ -58,6 +130,7 @@ def courbe_roc(label, proba):
 
 
 preds = charger_predictions()
+explications = charger_explications()
 metriques = charger_csv(METRIQUES)
 variables = charger_csv(VARIABLES)
 
@@ -91,13 +164,41 @@ with onglets[0]:
     k3.metric("Rappel à ce seuil", f"{rappel:.0%}", help="Part des étudiants réellement à risque qui sont signalés.")
     k4.metric("Précision à ce seuil", f"{precision:.0%}", help="Part des étudiants signalés qui sont réellement à risque.")
 
+    cles = ["horizon_semaines", "code_module", "code_presentation", "id_student"]
+    colonnes = ["id_student", "code_module", "code_presentation", "probabilite_risque"]
+    if not explications.empty:
+        signales = signales.merge(explications[cles + ["raisons", "action"]], on=cles, how="left")
+        colonnes += ["raisons", "action"]
+    colonnes += ["clics_total", "jours_actifs", "nb_devoirs_rendus", "note_moyenne"]
+    signales = signales.sort_values("probabilite_risque", ascending=False)
     st.dataframe(
-        signales.sort_values("probabilite_risque", ascending=False)[
-            ["id_student", "code_module", "code_presentation", "probabilite_risque",
-             "clics_total", "jours_actifs", "nb_devoirs_rendus", "note_moyenne"]],
-        use_container_width=True, hide_index=True,
+        signales[colonnes], use_container_width=True, hide_index=True,
         column_config={"probabilite_risque": st.column_config.ProgressColumn(
-            "Probabilité de risque", min_value=0.0, max_value=1.0, format="%.2f")})
+                           "Probabilité de risque", min_value=0.0, max_value=1.0, format="%.2f"),
+                       "raisons": st.column_config.TextColumn("Raisons principales", width="large"),
+                       "action": st.column_config.TextColumn("Action suggérée", width="large")})
+
+    # Fiche d'un étudiant : ses trois raisons, avec leur poids dans la décision
+    if not explications.empty and not signales.empty:
+        st.subheader("Fiche étudiant")
+        st.caption("Raisons calculées avec la régression logistique : contribution de chaque variable au score "
+                   "de risque, par rapport à un étudiant moyen.")
+        choix = st.selectbox("Étudiant signalé", signales.id_student.tolist()[:500])
+        ligne = explications[(explications.horizon_semaines == horizon) & (explications.id_student == choix)]
+        if not ligne.empty:
+            e = ligne.iloc[0]
+            detail = pd.DataFrame([{"raison": e[f"texte_{k}"], "contribution": e[f"contribution_{k}"],
+                                    "action": ACTIONS.get(e[f"famille_{k}"], "")}
+                                   for k in (1, 2, 3) if isinstance(e[f"texte_{k}"], str)])
+            g, d = st.columns([3, 2])
+            g.altair_chart(alt.Chart(detail).mark_bar(color="#c0392b").encode(
+                x=alt.X("contribution:Q", title="Contribution au risque"),
+                y=alt.Y("raison:N", sort="-x", title=None),
+                tooltip=["raison", alt.Tooltip("contribution:Q", format=".2f")]).properties(height=160),
+                use_container_width=True)
+            d.markdown("**Actions suggérées**")
+            for a in dict.fromkeys(detail.action):
+                d.markdown(f"- {a}")
 
 # ---------------------------------------------------------------- 2. Comparaison des horizons
 with onglets[1]:

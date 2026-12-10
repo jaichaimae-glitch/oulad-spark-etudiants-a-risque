@@ -35,7 +35,9 @@ def preparation():
 def pipeline(algo):
     etapes = preparation()
     if algo == "regression_logistique":
-        etapes += [StandardScaler(inputCol="features_brutes", outputCol="features"),
+        # withMean=True : chaque variable est centrée sur la moyenne d'entraînement, ce qui permet
+        # d'expliquer une prédiction par rapport à un étudiant moyen (voir export.exporter_explications)
+        etapes += [StandardScaler(inputCol="features_brutes", outputCol="features", withMean=True, withStd=True),
                    LogisticRegression(featuresCol="features", labelCol="label", maxIter=100, regParam=0.01)]
     else:
         etapes += [RandomForestClassifier(featuresCol="features_brutes", labelCol="label",

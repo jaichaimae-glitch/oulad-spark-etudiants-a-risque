@@ -14,3 +14,4 @@ outputs/predictions/*
 !outputs/predictions/.gitkeep
 outputs/metriques.csv
 outputs/variables.csv
+outputs/explications/
