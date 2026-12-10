@@ -15,3 +15,9 @@ outputs/predictions/*
 outputs/metriques.csv
 outputs/variables.csv
 outputs/explications/
+modeles_sauves/
+data/flux/
+outputs/flux/
+outputs/survie/
+outputs/survie_metriques.csv
+outputs/equite.csv

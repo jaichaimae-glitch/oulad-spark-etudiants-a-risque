@@ -22,6 +22,8 @@ def main():
             variables += exporter_variables(modele, pred, semaines, algo)
             if algo == "regression_logistique":
                 exporter_explications(modele, pred, semaines)
+                # Sauvegarde du modèle : réutilisé par le score en continu (streaming_score.py)
+                modele.write().overwrite().save(f"modeles_sauves/S{semaines}_{algo}")
             metriques.append({"horizon_semaines": semaines, "modele": algo, **m})
             print(f"S{semaines} {algo}: AUC={m['auc']:.3f} rappel={m['rappel']:.3f}")
     exporter_metriques(metriques)

@@ -20,7 +20,9 @@ def exporter_predictions(pred, semaines, algo):
               .select(F.lit(semaines).alias("horizon_semaines"), F.lit(algo).alias("modele"),
                       "code_module", "code_presentation", "id_student",
                       "probabilite_risque", F.col("prediction").cast("int").alias("prediction"),
-                      "label", "clics_total", "jours_actifs", "nb_devoirs_rendus", "note_moyenne"))
+                      "label", "clics_total", "jours_actifs", "nb_devoirs_rendus", "note_moyenne",
+                      # attributs de profil gardés pour l'analyse d'équité (equite.py, onglet Équité)
+                      "gender", "age_band", "disability", "imd_band"))
     (sortie.coalesce(1).write.mode("overwrite").option("header", True)
      .csv(f"{PREDICTIONS_DIR}/S{semaines}_{algo}"))
 

@@ -16,6 +16,10 @@ PREDICTIONS = RACINE / "outputs" / "predictions"
 METRIQUES = RACINE / "outputs" / "metriques.csv"
 VARIABLES = RACINE / "outputs" / "variables.csv"
 EXPLICATIONS = RACINE / "outputs" / "explications"
+FLUX = RACINE / "outputs" / "flux"
+SURVIE = RACINE / "outputs" / "survie"
+SURVIE_METRIQUES = RACINE / "outputs" / "survie_metriques.csv"
+FIN_MODULE_SEMAINES = 39   # au-delà : pas de décrochage prévu avant la fin du module
 
 # Amélioration 1 : traduire les variables du modèle en raisons lisibles et en actions pour le tuteur
 LIBELLES = {
@@ -81,7 +85,8 @@ def charger_predictions():
     if not fichiers:
         return pd.DataFrame()
     df = pd.concat((pd.read_csv(f) for f in fichiers), ignore_index=True)
-    df["nom_modele"] = df["modele"].map(NOMS_MODELES)
+    if "modele" in df.columns:
+        df["nom_modele"] = df["modele"].map(NOMS_MODELES)
     return df
 
 
@@ -108,11 +113,23 @@ def charger_explications():
 
 
 @st.cache_data
+def charger_survie():
+    fichiers = sorted(glob.glob(str(SURVIE / "S*.csv")))
+    if not fichiers:
+        return pd.DataFrame()
+    df = pd.concat((pd.read_csv(f) for f in fichiers), ignore_index=True)
+    for c in ["semaine_tot", "semaine_probable", "semaine_tard"]:
+        df[c] = df[c].where(df[c] <= FIN_MODULE_SEMAINES)   # vide = après la fin du module
+    return df
+
+
+@st.cache_data
 def charger_csv(chemin):
     if not Path(chemin).exists():
         return pd.DataFrame()
     df = pd.read_csv(chemin)
-    df["nom_modele"] = df["modele"].map(NOMS_MODELES)
+    if "modele" in df.columns:
+        df["nom_modele"] = df["modele"].map(NOMS_MODELES)
     return df
 
 
@@ -131,6 +148,8 @@ def courbe_roc(label, proba):
 
 preds = charger_predictions()
 explications = charger_explications()
+survie = charger_survie()
+survie_metriques = charger_csv(SURVIE_METRIQUES)
 metriques = charger_csv(METRIQUES)
 variables = charger_csv(VARIABLES)
 
@@ -139,7 +158,7 @@ if preds.empty:
     st.stop()
 
 horizons = sorted(preds.horizon_semaines.unique())
-onglets = st.tabs(["Étudiants à risque", "Comparaison S2, S4, S8", "Courbes ROC", "Variables"])
+onglets = st.tabs(["Étudiants à risque", "Comparaison S2, S4, S8", "Courbes ROC", "Variables", "Quand ?", "Équité", "En direct"])
 
 # ---------------------------------------------------------------- 1. Liste des étudiants
 with onglets[0]:
@@ -169,6 +188,9 @@ with onglets[0]:
     if not explications.empty:
         signales = signales.merge(explications[cles + ["raisons", "action"]], on=cles, how="left")
         colonnes += ["raisons", "action"]
+    if not survie.empty:
+        signales = signales.merge(survie[cles + ["semaine_tot", "semaine_probable"]], on=cles, how="left")
+        colonnes += ["semaine_tot", "semaine_probable"]
     colonnes += ["clics_total", "jours_actifs", "nb_devoirs_rendus", "note_moyenne"]
     signales = signales.sort_values("probabilite_risque", ascending=False)
     st.dataframe(
@@ -176,7 +198,11 @@ with onglets[0]:
         column_config={"probabilite_risque": st.column_config.ProgressColumn(
                            "Probabilité de risque", min_value=0.0, max_value=1.0, format="%.2f"),
                        "raisons": st.column_config.TextColumn("Raisons principales", width="large"),
-                       "action": st.column_config.TextColumn("Action suggérée", width="large")})
+                       "action": st.column_config.TextColumn("Action suggérée", width="large"),
+                       "semaine_tot": st.column_config.NumberColumn(
+                           "Agir avant la semaine", help="25 % de risque d'avoir décroché à cette semaine (analyse de survie)."),
+                       "semaine_probable": st.column_config.NumberColumn(
+                           "Décrochage probable (semaine)", help="Semaine médiane prédite ; vide = pas avant la fin du module.")})
 
     # Fiche d'un étudiant : ses trois raisons, avec leur poids dans la décision
     if not explications.empty and not signales.empty:
@@ -273,3 +299,160 @@ with onglets[3]:
             x=alt.X("valeur:Q", title="Importance"),
             y=alt.Y("variable:N", sort="-x", title=None),
             tooltip=["variable", alt.Tooltip("valeur:Q", format=".3f")]), use_container_width=True)
+
+
+# ---------------------------------------------------------------- 5. Semaine de décrochage (amélioration 3)
+with onglets[4]:
+    if survie.empty:
+        st.info("Lancez `spark-submit --driver-memory 4g src/survie.py` dans le conteneur pour estimer "
+                "la semaine de décrochage.")
+    else:
+        st.markdown("Le classifieur dit **qui** est à risque ; une régression de survie AFT (MLlib) estime "
+                    "**quand** il risque de se désinscrire. Elle apprend sur les étudiants à risque de 2013 : "
+                    "ceux qui sont restés inscrits jusqu'au bout comptent comme observations *censurées*.")
+        if not survie_metriques.empty:
+            hs = st.radio("Horizon", sorted(survie_metriques.horizon_semaines.unique()), horizontal=True,
+                          format_func=lambda h: f"S{h}", key="horizon_survie")
+            m = survie_metriques[survie_metriques.horizon_semaines == hs].iloc[0]
+            k1, k2, k3, k4 = st.columns(4)
+            k1.metric("Indice de concordance", f"{m.c_index:.2f}",
+                      help="Probabilité que, de deux étudiants, celui qui décroche le premier ait la semaine "
+                           "prédite la plus tôt (0,5 = hasard, 1 = parfait).")
+            k2.metric("Erreur médiane", f"{m.erreur_mediane_semaines:.0f} sem.",
+                      help="Écart entre semaine prédite et semaine réelle, pour ceux qui ont décroché.")
+            k3.metric("À 2 semaines près", f"{m.part_a_2_semaines_pres:.0%}")
+            k4.metric("Alerte à temps", f"{m.part_alerte_a_temps:.0%}",
+                      help="Part des abandons survenus après la semaine « Agir avant la semaine ».")
+            if m.donnees == "factices":
+                st.warning("Durées factices : ces chiffres montrent que la chaîne fonctionne, pas des résultats réels.")
+            abandons = survie[(survie.horizon_semaines == hs) & (survie.evenement == 1)]
+            comp = pd.concat([
+                pd.DataFrame({"semaine": abandons.semaine_reelle, "serie": "Semaine réelle"}),
+                pd.DataFrame({"semaine": abandons.semaine_probable.dropna(), "serie": "Semaine prédite"})])
+            st.altair_chart(alt.Chart(comp).mark_bar(opacity=0.6).encode(
+                x=alt.X("semaine:Q", bin=alt.Bin(step=1), title="Semaine du module"),
+                y=alt.Y("count():Q", title="Étudiants", stack=None),
+                color=alt.Color("serie:N", title=None,
+                                scale=alt.Scale(range=["#c0392b", "#4c78a8"]))).properties(height=260),
+                use_container_width=True)
+            st.caption("Étudiants de 2014 qui se sont réellement désinscrits : répartition des semaines réelles "
+                       "et prédites. Les prédictions au-delà de la fin du module ne sont pas affichées.")
+
+
+# ---------------------------------------------------------------- 6. Équité (amélioration 4)
+ATTRIBUTS = {"gender": "Genre", "age_band": "Tranche d'âge", "disability": "Handicap", "imd_band": "Indice IMD"}
+with onglets[5]:
+    if not set(ATTRIBUTS) <= set(preds.columns):
+        st.info("Relancez `entrainer_et_exporter.py` : les prédictions doivent contenir les colonnes de profil.")
+    else:
+        st.markdown("Le modèle se trompe-t-il plus pour certains profils ? On compare, groupe par groupe, le "
+                    "**rappel** (étudiants à risque repérés), la **précision** (signalements justes) et les "
+                    "**faux négatifs** (étudiants à risque laissés sans aide).")
+        c1, c2, c3 = st.columns(3)
+        he = c1.selectbox("Horizon", horizons, index=len(horizons) - 1, format_func=lambda h: f"S{h}", key="h_eq")
+        me = c2.selectbox("Modèle", list(NOMS_MODELES), format_func=NOMS_MODELES.get, key="m_eq")
+        se = c3.slider("Seuil", 0.05, 0.95, 0.5, 0.05, key="s_eq")
+        p = preds[(preds.horizon_semaines == he) & (preds.modele == me)].copy()
+        p["signale"] = p.probabilite_risque >= se
+        lignes = []
+        for col, nom in ATTRIBUTS.items():
+            for groupe, g in p.fillna({col: "Inconnu"}).groupby(col):
+                risque, signale = g.label == 1, g.signale
+                vp, fn = int((risque & signale).sum()), int((risque & ~signale).sum())
+                fp = int((~risque & signale).sum())
+                lignes.append({"attribut": nom, "groupe": str(groupe), "effectif": len(g), "a_risque": int(risque.sum()),
+                               "rappel": vp / max(vp + fn, 1), "precision": vp / max(vp + fp, 1),
+                               "faux_negatifs": fn, "taux_faux_negatifs": fn / max(vp + fn, 1)})
+        eq = pd.DataFrame(lignes)
+        ecarts = (eq[eq.a_risque >= 30].groupby("attribut")
+                  .agg(ecart=("rappel", lambda r: r.max() - r.min())).reset_index())
+        cols = st.columns(len(ecarts))
+        for col, e in zip(cols, ecarts.itertuples()):
+            col.metric(f"Écart de rappel : {e.attribut}", f"{e.ecart:.0%}".replace("%", " pts"),
+                       help="Différence entre le groupe le mieux et le moins bien repéré (groupes de 30 étudiants à risque ou plus).")
+        long = eq.melt(id_vars=["attribut", "groupe"], value_vars=["rappel", "precision"],
+                       var_name="mesure", value_name="valeur")
+        st.altair_chart(alt.Chart(long).mark_bar().encode(
+            x=alt.X("groupe:N", title=None, axis=alt.Axis(labelAngle=-30)),
+            xOffset="mesure:N",
+            y=alt.Y("valeur:Q", title=None, scale=alt.Scale(domain=[0, 1]), axis=alt.Axis(format="%")),
+            color=alt.Color("mesure:N", title=None, scale=alt.Scale(domain=["rappel", "precision"],
+                                                                    range=["#c0392b", "#4c78a8"])),
+            tooltip=["attribut", "groupe", "mesure", alt.Tooltip("valeur:Q", format=".1%")])
+            .properties(width=220, height=220)
+            .facet(facet=alt.Facet("attribut:N", title=None), columns=2)
+            .resolve_scale(x="independent", xOffset="independent"))
+        st.dataframe(eq, use_container_width=True, hide_index=True,
+                     column_config={c: st.column_config.NumberColumn(format="%.2f")
+                                    for c in ["rappel", "precision", "taux_faux_negatifs"]})
+        st.caption("Un groupe avec un rappel plus faible a plus d'étudiants à risque non repérés. "
+                   "Les petits groupes (moins de 30 étudiants à risque) varient beaucoup par hasard : "
+                   "à interpréter avec prudence.")
+
+
+# ---------------------------------------------------------------- 7. Score en direct (amélioration 2)
+@st.fragment(run_every=3)
+def vue_en_direct():
+    """Relue toutes les 3 secondes : affiche les scores écrits par src/streaming_score.py."""
+    historique = FLUX / "historique.csv"
+    if not historique.exists():
+        st.info("Aucun flux en cours. Dans le conteneur, lancez `spark-submit --driver-memory 4g "
+                "src/streaming_score.py`, puis dans un 2e terminal `spark-submit --driver-memory 2g "
+                "src/streaming_simulateur.py`.")
+        return
+    try:
+        h = pd.read_csv(historique)
+    except (pd.errors.EmptyDataError, pd.errors.ParserError):   # fichier en cours d'écriture
+        return
+    if h.empty:
+        return
+    jour = int(h.jour.max())
+    courant = h[h.jour == jour]
+    seuil = 0.5
+    k1, k2, k3, k4 = st.columns(4)
+    k1.metric("Jour de cours", jour)
+    k2.metric("Modèle utilisé", f"S{int(courant.modele_semaines.iloc[0])}")
+    signales = int((courant.probabilite_risque >= seuil).sum())
+    avant = h[h.jour == jour - 1]
+    k3.metric("Étudiants à risque", signales,
+              delta=signales - int((avant.probabilite_risque >= seuil).sum()) if not avant.empty else None,
+              delta_color="inverse")
+    k4.metric("Étudiants suivis", len(courant))
+    st.caption("Le score est recalculé à chaque nouveau jour de clics. Avant le jour 14 on applique déjà le "
+               "modèle S2 à une activité incomplète : les scores du début sont donc pessimistes. Le modèle "
+               "change aux jours 28 et 56, ce qui crée un saut dans la courbe.")
+
+    par_jour = (h.assign(a_risque=h.probabilite_risque >= seuil)
+                .groupby("jour", as_index=False).agg(a_risque=("a_risque", "sum")))
+    st.altair_chart(alt.Chart(par_jour).mark_line(point=True, color="#c0392b").encode(
+        x=alt.X("jour:Q", title="Jour de cours"),
+        y=alt.Y("a_risque:Q", title="Étudiants à risque"),
+        tooltip=["jour", "a_risque"]).properties(height=220), use_container_width=True)
+
+    # Étudiants dont le risque a le plus augmenté en 7 jours : ceux à contacter en priorité
+    cles = ["code_module", "code_presentation", "id_student"]
+    il_y_a_7 = h[h.jour == max(jour - 7, int(h.jour.min()))][cles + ["probabilite_risque"]]
+    hausse = courant.merge(il_y_a_7, on=cles, suffixes=("", "_7j"), how="left")
+    hausse["hausse_7j"] = (hausse.probabilite_risque - hausse.probabilite_risque_7j).round(3)
+    hausse = hausse[hausse.probabilite_risque >= seuil].sort_values("hausse_7j", ascending=False).head(20)
+    g, d = st.columns([3, 2])
+    g.subheader("Plus fortes hausses sur 7 jours")
+    g.dataframe(hausse[cles + ["probabilite_risque", "hausse_7j", "jours_actifs",
+                               "jours_depuis_derniere_activite"]],
+                use_container_width=True, hide_index=True,
+                column_config={"probabilite_risque": st.column_config.ProgressColumn(
+                    "Risque", min_value=0.0, max_value=1.0, format="%.2f")})
+    if not hausse.empty:
+        etudiant = hausse.id_student.iloc[0]
+        d.subheader(f"Évolution de l'étudiant {etudiant}")
+        suivi = h[h.id_student == etudiant]
+        d.altair_chart(alt.Chart(suivi).mark_line(point=True).encode(
+            x=alt.X("jour:Q", title="Jour"),
+            y=alt.Y("probabilite_risque:Q", title="Risque", scale=alt.Scale(domain=[0, 1])),
+            color=alt.Color("code_module:N", title="Module"),
+            tooltip=["jour", "probabilite_risque", "clics_total"]).properties(height=220),
+            use_container_width=True)
+
+
+with onglets[6]:
+    vue_en_direct()
