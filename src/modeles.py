@@ -52,6 +52,7 @@ def preparer_donnees(df):
 
 def evaluer(pred):
     """Rappel, précision et F1 de la classe à risque, et AUC."""
+    # Une seule action (first) calcule les trois compteurs en un passage sur les données
     m = pred.select(
         F.sum(F.when((F.col("prediction") == 1) & (F.col("label") == 1), 1).otherwise(0)).alias("vp"),
         F.sum(F.when((F.col("prediction") == 1) & (F.col("label") == 0), 1).otherwise(0)).alias("fp"),
@@ -65,11 +66,14 @@ def evaluer(pred):
 
 
 def entrainer_et_evaluer(spark, semaines, algo):
+    # Transformations (évaluation paresseuse) : rien n'est encore calculé
     df = preparer_donnees(spark.read.parquet(f"{FEATURES_DIR}/S{semaines}"))
-    train = df.filter(F.col("code_presentation").isin(TRAIN_PRESENTATIONS))
-    test = df.filter(F.col("code_presentation").isin(TEST_PRESENTATIONS))
-    modele = pipeline(algo).fit(train)
-    pred = modele.transform(test)
+    # cache() : train et test sont relus plusieurs fois (fit fait plusieurs passages, puis transform),
+    # on les garde donc en mémoire, comme le recommande le cours (réutilisation des données)
+    train = df.filter(F.col("code_presentation").isin(TRAIN_PRESENTATIONS)).cache()
+    test = df.filter(F.col("code_presentation").isin(TEST_PRESENTATIONS)).cache()
+    modele = pipeline(algo).fit(train)       # action : déclenche les calculs
+    pred = modele.transform(test).cache()    # réutilisé par evaluer() puis par l'export
     return modele, pred, evaluer(pred)
 
 

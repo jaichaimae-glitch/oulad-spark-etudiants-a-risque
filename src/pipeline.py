@@ -1,6 +1,6 @@
 """Lance le pipeline complet : ingestion -> Parquet -> indicateurs -> modèles -> export.
 
-Usage (dans le conteneur) : cd /home/jovyan/work && python src/pipeline.py
+Usage (dans le conteneur) : cd /home/jovyan/work && spark-submit src/pipeline.py
 """
 from config import FEATURES_DIR, HORIZONS
 from export import exporter_metriques, exporter_predictions

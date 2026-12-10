@@ -5,7 +5,7 @@ aléatoires (mais liées entre elles : moins d'activité = plus de risque), pour
 développer les modèles et le tableau de bord avant d'avoir les vraies tables.
 Les vraies tables du rôle A remplaceront simplement ces dossiers.
 
-Usage (dans le conteneur) : python src/table_factice.py
+Usage (dans le conteneur) : spark-submit src/table_factice.py
 """
 import numpy as np
 import pandas as pd
