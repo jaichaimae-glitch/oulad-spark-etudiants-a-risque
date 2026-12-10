@@ -9,6 +9,7 @@ services:
       - ./:/home/jovyan/work
     environment:
       - JUPYTER_ENABLE_LAB=yes
+      - PYTHONPATH=/usr/local/spark/python:/usr/local/spark/python/lib/py4j-0.10.9.7-src.zip
     command: start-notebook.py --NotebookApp.token=''
   dashboard:
     image: python:3.11-slim
