@@ -6,6 +6,7 @@ def get_spark(app_name="oulad-etudiants-a-risque"):
     spark = (SparkSession.builder
              .appName(app_name)
              .master("local[*]")
+             # Sans effet avec spark-submit (le driver est déjà lancé) : utiliser spark-submit --driver-memory 4g
              .config("spark.driver.memory", "4g")
              .config("spark.sql.shuffle.partitions", "16")
              .getOrCreate())

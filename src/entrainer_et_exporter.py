@@ -3,7 +3,7 @@
 Contrairement à pipeline.py, ce script ne refait ni l'ingestion ni les indicateurs :
 il part des tables d'indicateurs déjà présentes (factices ou réelles).
 
-Usage (dans le conteneur) : spark-submit src/entrainer_et_exporter.py
+Usage (dans le conteneur) : spark-submit --driver-memory 4g src/entrainer_et_exporter.py
 """
 from config import HORIZONS
 from export import ecrire_variables, exporter_metriques, exporter_predictions, exporter_variables

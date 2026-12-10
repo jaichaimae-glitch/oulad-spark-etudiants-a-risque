@@ -33,7 +33,7 @@ docker compose up -d
 # Jupyter : http://localhost:8888
 
 # 3. Lancer tout le pipeline dans le conteneur
-docker exec -it oulad-spark bash -c "cd work && spark-submit src/pipeline.py"
+docker exec -it oulad-spark bash -c "cd work && spark-submit --driver-memory 4g src/pipeline.py"
 # Tableau de bord : http://localhost:8501
 ```
 
@@ -42,7 +42,7 @@ Pour suivre un traitement pendant qu'il tourne (jobs, DAG, stages et shuffles), 
 Avec les données factices (rôle B, avant les vraies tables d'indicateurs) :
 
 ```bash
-docker exec -it oulad-spark bash -c "cd work && spark-submit src/table_factice.py && spark-submit src/entrainer_et_exporter.py"
+docker exec -it oulad-spark bash -c "cd work && spark-submit --driver-memory 4g src/table_factice.py && spark-submit --driver-memory 4g src/entrainer_et_exporter.py"
 ```
 
 ## Structure

@@ -62,7 +62,7 @@ metriques = charger_csv(METRIQUES)
 variables = charger_csv(VARIABLES)
 
 if preds.empty:
-    st.info("Aucune prédiction trouvée. Lancez d'abord `spark-submit src/entrainer_et_exporter.py` dans le conteneur.")
+    st.info("Aucune prédiction trouvée. Lancez d'abord `spark-submit --driver-memory 4g src/entrainer_et_exporter.py` dans le conteneur.")
     st.stop()
 
 horizons = sorted(preds.horizon_semaines.unique())
@@ -145,7 +145,7 @@ with onglets[2]:
 # ---------------------------------------------------------------- 4. Variables
 with onglets[3]:
     if variables.empty:
-        st.info("outputs/variables.csv est absent. Relancez `spark-submit src/entrainer_et_exporter.py`.")
+        st.info("outputs/variables.csv est absent. Relancez `spark-submit --driver-memory 4g src/entrainer_et_exporter.py`.")
     else:
         horizon_var = st.radio("Horizon ", horizons, horizontal=True, format_func=lambda h: f"S{h}")
         n = st.slider("Nombre de variables affichées", 5, 30, 15)
