@@ -13,3 +13,4 @@ derby.log
 outputs/predictions/*
 !outputs/predictions/.gitkeep
 outputs/metriques.csv
+outputs/variables.csv

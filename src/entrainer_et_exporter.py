@@ -6,22 +6,24 @@ il part des tables d'indicateurs déjà présentes (factices ou réelles).
 Usage (dans le conteneur) : python src/entrainer_et_exporter.py
 """
 from config import HORIZONS
-from export import exporter_metriques, exporter_predictions
+from export import ecrire_variables, exporter_metriques, exporter_predictions, exporter_variables
 from modeles import entrainer_et_evaluer
 from spark_session import get_spark
 
 
 def main():
     spark = get_spark("oulad-entrainer-exporter")
-    metriques = []
+    metriques, variables = [], []
     for semaines in HORIZONS:
         for algo in ["regression_logistique", "random_forest"]:
-            _, pred, m = entrainer_et_evaluer(spark, semaines, algo)
+            modele, pred, m = entrainer_et_evaluer(spark, semaines, algo)
             exporter_predictions(pred, semaines, algo)
+            variables += exporter_variables(modele, pred, semaines, algo)
             metriques.append({"horizon_semaines": semaines, "modele": algo, **m})
             print(f"S{semaines} {algo}: AUC={m['auc']:.3f} rappel={m['rappel']:.3f}")
     exporter_metriques(metriques)
-    print("Prédictions dans outputs/predictions/, métriques dans outputs/metriques.csv")
+    ecrire_variables(variables)
+    print("Résultats dans outputs/ : predictions/, metriques.csv, variables.csv")
     spark.stop()
 
 
