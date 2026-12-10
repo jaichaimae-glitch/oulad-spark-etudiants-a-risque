@@ -1,15 +1,28 @@
 # Détection précoce des étudiants à risque avec Spark
 
-Projet Big Data en binôme (décembre 2026). Auteur : JAI Chaimae.
+Projet Big Data en binôme (décembre 2026).
+
+**Binôme** : JAI Chaimae et BOUADOU Hasnaa
 
 Pipeline PySpark qui repère, à 2, 4 et 8 semaines du début d'un module, les étudiants à risque d'échec ou d'abandon, à partir du jeu de données [OULAD](https://analyse.kmi.open.ac.uk/open_dataset).
 
 ## Architecture
 
+```mermaid
+flowchart TD
+    A["CSV OULAD"]
+    subgraph D["Docker : Spark local + Jupyter"]
+        B["Ingestion PySpark<br/>src/ingestion.py"]
+        C["Nettoyage et stockage Parquet<br/>src/nettoyage.py"]
+        E["Indicateurs S2, S4, S8 (Spark SQL)<br/>src/indicateurs.py"]
+        F["Modèles MLlib<br/>src/modeles.py"]
+        G["Prédictions exportées en CSV<br/>src/export.py"]
+    end
+    H["Tableau de bord Streamlit<br/>dashboard/app.py"]
+    A --> B --> C --> E --> F --> G --> H
 ```
-CSV OULAD -> Ingestion (schémas explicites) -> Parquet -> Indicateurs S2/S4/S8 (Spark SQL)
-          -> Modèles MLlib (régression logistique, Random Forest) -> Prédictions CSV -> Streamlit
-```
+
+Détail des étapes, entrées et sorties : [docs/architecture.md](docs/architecture.md).
 
 ## Démarrage
 
@@ -18,6 +31,10 @@ CSV OULAD -> Ingestion (schémas explicites) -> Parquet -> Indicateurs S2/S4/S8 
 # 2. Lancer Spark + Jupyter
 docker compose up -d
 # Jupyter : http://localhost:8888
+
+# 3. Lancer tout le pipeline dans le conteneur
+docker exec -it oulad-spark bash -c "cd work && python src/pipeline.py"
+# Tableau de bord : http://localhost:8501
 ```
 
 ## Structure

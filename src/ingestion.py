@@ -1,27 +1,28 @@
-"""Ingestion des CSV OULAD et écriture en Parquet.
+"""Étape 1 - Ingestion : lecture des 7 CSV OULAD avec des schémas explicites.
 
-Usage : spark-submit src/ingestion.py
-Les valeurs manquantes sont notées '?' ou vides dans les CSV OULAD.
+Dans les CSV OULAD, les valeurs manquantes sont notées '?' ou laissées vides.
 """
-from pyspark.sql import SparkSession
+from config import RAW_DIR
 from schemas import TABLES
 
-RAW, OUT = "data/raw", "data/parquet"
+
+def lire_table(spark, nom):
+    return (spark.read
+            .option("header", True)
+            .option("nullValue", "?")
+            .option("mode", "FAILFAST")
+            .schema(TABLES[nom])
+            .csv(f"{RAW_DIR}/{nom}.csv"))
 
 
-def main():
-    spark = SparkSession.builder.appName("oulad-ingestion").getOrCreate()
-    for name, schema in TABLES.items():
-        df = (spark.read
-              .option("header", True)
-              .option("nullValue", "?")
-              .option("mode", "FAILFAST")
-              .schema(schema)
-              .csv(f"{RAW}/{name}.csv"))
-        df.write.mode("overwrite").parquet(f"{OUT}/{name}")
-        print(f"{name}: {df.count()} lignes")
-    spark.stop()
+def lire_tout(spark):
+    """Retourne un dictionnaire {nom de table: DataFrame}."""
+    return {nom: lire_table(spark, nom) for nom in TABLES}
 
 
 if __name__ == "__main__":
-    main()
+    from spark_session import get_spark
+    spark = get_spark("oulad-ingestion")
+    for nom, df in lire_tout(spark).items():
+        print(f"{nom}: {df.count()} lignes")
+    spark.stop()
