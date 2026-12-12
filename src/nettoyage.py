@@ -8,9 +8,12 @@ from ingestion import lire_tout
 def nettoyer(tables):
     t = dict(tables)
 
-    # Doublons exacts éventuels
+    # Doublons exacts éventuels. Pas pour studentVle : dans OULAD, deux lignes identiques
+    # (même étudiant, ressource, jour et nombre de clics) sont deux sessions réelles ; les supprimer
+    # ferait perdre des clics. Ses lignes sont additionnées plus bas.
     for nom in t:
-        t[nom] = t[nom].dropDuplicates()
+        if nom != "studentVle":
+            t[nom] = t[nom].dropDuplicates()
 
     # imd_band : harmoniser "10-20" en "10-20%" et marquer les manquants
     t["studentInfo"] = t["studentInfo"].withColumn(
