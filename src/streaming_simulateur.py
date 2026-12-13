@@ -33,8 +33,8 @@ def clics_reels(spark):
     return (spark.read.parquet(f"{PARQUET_DIR}/studentVle")
             .filter(F.col("code_presentation").isin(TEST_PRESENTATIONS) & (F.col("date") < DERNIER_JOUR))
             .join(vle, "id_site")
-            # les clics d'avant le début du cours (date < 0) arrivent avec le jour 0
-            .withColumn("date", F.greatest(F.col("date"), F.lit(0)))
+            # les clics d'avant le début du cours (date < 0) gardent leur vraie date : ils sont envoyés
+            # avec le fichier du jour 0, comme dans src/indicateurs.py qui les compte aussi
             .groupBy("code_module", "code_presentation", "id_student", "date", "activity_type")
             .agg(F.sum("sum_click").cast("int").alias("sum_click"))
             .toPandas())
@@ -74,7 +74,7 @@ def main():
 
     os.makedirs(ENTREE, exist_ok=True)   # vidé par streaming_score.py à son démarrage
     for jour in range(DERNIER_JOUR):
-        du_jour = clics[clics.date == jour]
+        du_jour = clics[clics.date <= 0] if jour == 0 else clics[clics.date == jour]
         # écriture dans un fichier caché puis renommage : le flux ne lit jamais un fichier à moitié écrit
         tmp = f"{ENTREE}/.jour_{jour:03d}.tmp"
         du_jour.to_json(tmp, orient="records", lines=True)
