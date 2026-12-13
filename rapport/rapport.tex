@@ -1,0 +1,798 @@
+\documentclass[11pt,a4paper]{report}
+
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage[french]{babel}
+\usepackage{lmodern}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{amsmath}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{longtable}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{positioning,fit,arrows.meta,backgrounds}
+\usepackage[most]{tcolorbox}
+\usepackage{listings}
+\usepackage{titlesec}
+\usepackage[hidelinks]{hyperref}
+
+\definecolor{bleu}{HTML}{1F3B63}
+\definecolor{orange}{HTML}{C9771C}
+\titleformat{\chapter}[hang]{\Huge\bfseries\color{bleu}}{\thechapter}{0.6em}{}
+\titlespacing*{\chapter}{0pt}{-20pt}{18pt}
+
+\lstset{basicstyle=\ttfamily\small,backgroundcolor=\color{gray!8},frame=single,rulecolor=\color{gray!40},
+  breaklines=true,columns=fullflexible,keepspaces=true,showstringspaces=false,
+  literate={é}{{\'e}}1 {è}{{\`e}}1 {à}{{\`a}}1 {ç}{{\c{c}}}1 {ê}{{\^e}}1 {É}{{\'E}}1}
+
+% Encadré pour les parties à compléter
+\newtcolorbox{acompleter}[1][]{colback=orange!8,colframe=orange,fonttitle=\bfseries,
+  title={À compléter#1},breakable}
+% Encadré d'avertissement
+\newtcolorbox{avertissement}{colback=blue!4,colframe=bleu,fonttitle=\bfseries,title={Remarque},breakable}
+
+\newcommand{\code}[1]{\texttt{#1}}
+
+\begin{document}
+\setlength{\emergencystretch}{3em}
+
+% ------------------------------------------------------------------ Page de titre
+\begin{titlepage}
+\centering
+\vspace*{1.5cm}
+{\large Master IT, semestre 3 \\ Module Big Data\par}
+\vspace{2.5cm}
+{\color{bleu}\rule{\linewidth}{1pt}\par\vspace{0.5cm}
+{\Huge\bfseries Détection précoce des étudiants à risque avec Apache Spark\par}
+\vspace{0.4cm}
+{\Large Projet Big Data sur le jeu de données OULAD\par}
+\vspace{0.4cm}\rule{\linewidth}{1pt}\par}
+\vspace{2.5cm}
+{\large Réalisé par\par}
+\vspace{0.3cm}
+{\Large\bfseries JAI Chaimae \quad et \quad BOUADOU Hasnaa\par}
+\vspace{1.5cm}
+{\large Encadrant : \textcolor{orange}{[à compléter]}\par}
+\vfill
+{\large Décembre 2026\par}
+\end{titlepage}
+
+% ------------------------------------------------------------------ Résumé
+\chapter*{Résumé}
+\addcontentsline{toc}{chapter}{Résumé}
+Sur les plateformes d'apprentissage en ligne, l'échec et l'abandon sont souvent constatés trop tard pour
+intervenir. Ce projet construit avec Apache Spark un pipeline complet qui repère, dès les premières semaines
+d'un module, les étudiants à risque d'échec ou d'abandon, à partir du jeu de données public OULAD
+(environ 32\,000 inscriptions et plus de 10 millions de lignes d'interactions).
+
+Les données sont ingérées avec des schémas explicites, nettoyées et stockées au format Parquet. Des indicateurs
+d'activité, de travail rendu et de profil sont calculés en Spark SQL à trois dates de prédiction (2, 4 et 8
+semaines), en n'utilisant que les informations disponibles à chaque date. Deux modèles Spark MLlib, une
+régression logistique et une Random Forest, sont entraînés sur les sessions 2013 et évalués sur les sessions
+2014. Les prédictions alimentent un tableau de bord Streamlit qui liste les étudiants à risque et compare les
+modèles.
+
+Quatre extensions rendent l'alerte utilisable par un tuteur : les trois raisons principales de chaque alerte
+avec une action suggérée, un score recalculé jour après jour avec Structured Streaming, une estimation de la
+semaine de décrochage par analyse de survie, et une vérification de l'équité des erreurs selon le genre, l'âge,
+le handicap et l'indice de défavorisation.
+
+Sur les sessions 2014, l'AUC passe de 0,72 à 2 semaines à 0,77 à 4 semaines et 0,81 à 8 semaines : le
+critère de fiabilité (AUC $\geq$ 0,80) n'est atteint qu'à 8 semaines. La note moyenne aux premiers devoirs, les
+devoirs non rendus et la régularité de connexion sont les signaux les plus forts. Le rappel varie fortement
+selon l'indice de défavorisation et l'âge, et la date d'abandon reste difficile à prévoir.
+
+\tableofcontents
+
+% ================================================================== 1
+\chapter{Introduction}
+
+\section{Contexte}
+Les universités à distance accueillent un grand nombre d'étudiants, dont une part importante échoue ou abandonne
+en cours de module. Ces situations sont généralement constatées à la fin du module, au moment des résultats,
+quand il n'est plus possible d'aider l'étudiant. Pourtant, l'activité sur la plateforme laisse des traces dès
+le début : connexions, ressources consultées, devoirs rendus ou non. Ces traces représentent un volume important,
+qui justifie l'usage d'outils Big Data.
+
+\section{Problématique}
+À partir des seules données disponibles après 2, 4 ou 8 semaines de cours, peut-on prédire de façon fiable
+qu'un étudiant va échouer ou abandonner, et quel délai offre le meilleur compromis entre précocité de l'alerte
+et fiabilité de la prédiction ?
+
+\section{Objectifs}
+\begin{enumerate}
+  \item Construire avec Spark un pipeline complet et reproductible, de l'ingestion des fichiers CSV bruts jusqu'à
+        l'export des prédictions.
+  \item Comparer deux modèles de classification à trois horizons (2, 4 et 8 semaines) avec des métriques
+        adaptées : rappel, précision, F1-score et AUC.
+  \item Mettre à disposition un tableau de bord qui liste les étudiants à risque et présente la comparaison
+        des modèles.
+\end{enumerate}
+
+\section{Organisation du travail}
+Le projet a été mené en binôme, avec une répartition en deux rôles qui avancent en parallèle :
+\begin{itemize}
+  \item \textbf{Rôle A, données et indicateurs} (BOUADOU Hasnaa) : ingestion, nettoyage, analyse exploratoire,
+        calcul des indicateurs aux trois horizons ;
+  \item \textbf{Rôle B, modèles et tableau de bord} (JAI Chaimae) : modèles MLlib, évaluation, export des
+        prédictions, tableau de bord.
+\end{itemize}
+Le rapport, la comparaison finale et la soutenance sont réalisés ensemble. La section~\ref{sec:contrat} décrit
+comment les deux rôles ont pu travailler en même temps.
+
+% ================================================================== 2
+\chapter{Données : OULAD}
+
+\section{Présentation}
+Le projet utilise l'\emph{Open University Learning Analytics Dataset} (OULAD), un jeu de données public et
+anonymisé publié par l'Open University (Royaume-Uni). Il décrit environ 32\,000 inscriptions à 7 modules,
+répartis sur quatre sessions : 2013B, 2013J, 2014B et 2014J. Toutes les dates y sont exprimées en
+\textbf{jours depuis le début du module}, ce qui permet de couper les données de façon précise à une date
+de prédiction donnée.
+
+\begin{table}[h]
+\centering
+\begin{tabularx}{\linewidth}{lX}
+\toprule
+\textbf{Table} & \textbf{Contenu et usage dans le projet} \\
+\midrule
+\code{studentInfo} & Profil démographique et résultat final (Pass, Distinction, Fail, Withdrawn) : variables de profil et étiquette \\
+\code{studentRegistration} & Dates d'inscription et de désinscription : exclusion des étudiants déjà partis \\
+\code{studentVle}, \code{vle} & Clics par jour et par ressource, type de chaque ressource : indicateurs d'activité (plus de 10 millions de lignes) \\
+\code{assessments}, \code{studentAssessment} & Devoirs, dates limites, dates de rendu et notes : indicateurs de travail rendu \\
+\code{courses} & Modules, sessions et durée \\
+\bottomrule
+\end{tabularx}
+\caption{Les tables d'OULAD}
+\end{table}
+
+\section{Variable cible}
+La tâche est une classification binaire. La classe \og à risque \fg{} ($y=1$) regroupe les résultats
+\emph{Fail} et \emph{Withdrawn} ; la classe \og réussite \fg{} ($y=0$) regroupe \emph{Pass} et
+\emph{Distinction}.
+
+\section{Analyse exploratoire}
+\begin{acompleter}[{ par BOUADOU Hasnaa}]
+\begin{itemize}
+  \item Nombre de lignes de chaque table après ingestion.
+  \item Répartition des résultats finaux (Pass, Distinction, Fail, Withdrawn) et part de la classe à risque.
+  \item Taux d'abandon par module et par session.
+  \item Valeurs manquantes par colonne (\code{imd\_band}, \code{date\_registration}, \code{score}\dots).
+  \item Évolution des clics semaine par semaine pour les étudiants qui réussissent et ceux qui sont à risque
+        (graphique), qui justifie le choix des indicateurs.
+\end{itemize}
+\end{acompleter}
+
+% ================================================================== 3
+\chapter{Architecture et environnement}
+
+\section{Architecture du pipeline}
+Le pipeline enchaîne sept étapes, de l'ingestion des CSV jusqu'au tableau de bord
+(figure~\ref{fig:archi}). Toutes les étapes de calcul s'exécutent dans Spark ; le tableau de bord lit uniquement
+le résultat exporté.
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[node distance=0.45cm,
+  etape/.style={draw=bleu,rounded corners,fill=white,text width=9.5cm,minimum height=0.8cm,align=center,font=\small},
+  fleche/.style={-{Stealth[length=2.2mm]},thick,color=gray}]
+\node[etape] (csv) {\textbf{CSV OULAD} \\ 7 fichiers, plus de 10 millions de lignes de clics};
+\node[etape,below=0.9cm of csv] (ing) {\textbf{Ingestion PySpark, schémas explicites} \\ \code{src/ingestion.py}};
+\node[etape,below=of ing] (pq) {\textbf{Nettoyage et stockage Parquet} \\ \code{src/nettoyage.py}};
+\node[etape,below=of pq] (ind) {\textbf{Indicateurs S2, S4, S8 (Spark SQL)} \\ \code{src/indicateurs.py}};
+\node[etape,below=of ind] (ml) {\textbf{Modèles MLlib} \\ \code{src/modeles.py}};
+\node[etape,below=of ml] (exp) {\textbf{Prédictions exportées en CSV} \\ \code{src/export.py}};
+\begin{scope}[on background layer]
+\node[draw=gray,dashed,rounded corners,fill=gray!6,inner xsep=0.3cm,inner ysep=0.3cm,fit=(ing)(exp)] (docker) {};
+\end{scope}
+\node[font=\footnotesize\bfseries,color=gray!70!black,anchor=north west] at ([yshift=-0.05cm]docker.south west) {Docker (Spark + Jupyter)};
+\node[etape,below=1.2cm of exp] (st) {\textbf{Tableau de bord Streamlit} \\ \code{dashboard/app.py}};
+\foreach \a/\b in {csv/ing,ing/pq,pq/ind,ind/ml,ml/exp,exp/st} \draw[fleche] (\a) -- (\b);
+\end{tikzpicture}
+\caption{Architecture du pipeline}
+\label{fig:archi}
+\end{figure}
+
+\section{Environnement d'exécution}
+Spark 3.5 s'exécute en \textbf{mode local} (\code{local[*]} : une seule machine, autant de tâches en parallèle que de cœurs du processeur) dans un
+conteneur Docker basé sur l'image \code{jupyter/pyspark-notebook}. Ce choix rend le projet reproductible sur
+n'importe quelle machine. Le mode local suffit pour une dizaine de millions de lignes, et le même code
+fonctionnerait sur un cluster. Le fichier \code{docker-compose.yml} définit deux services :
+\begin{itemize}
+  \item \code{spark} : Spark et Jupyter (port 8888), interface Spark UI (ports 4040 et 4041) ;
+  \item \code{dashboard} : le tableau de bord Streamlit (port 8501), qui n'a pas besoin de Spark.
+\end{itemize}
+Les traitements sont lancés avec \code{spark-submit}, en donnant 4\,Go de mémoire au driver
+(annexe~\ref{ann:commandes}).
+
+\section{Organisation du code et du travail en binôme}
+\label{sec:contrat}
+Le code est versionné sur GitHub. Chaque rôle travaille sur sa branche (\code{donnees} pour le rôle A,
+\code{modeles} pour le rôle B), et les deux branches sont fusionnées dans \code{main} après relecture
+croisée. Les données ne passent jamais par GitHub : chacun télécharge OULAD et relance le pipeline localement.
+
+Pour que les deux rôles avancent en même temps, le format de la table d'indicateurs a été fixé dès le début,
+comme un contrat : une table Parquet par horizon (\code{data/features/S2}, \code{S4}, \code{S8}) avec 28
+colonnes identiques, et une ligne par inscription identifiée par le triplet (module, session, étudiant). Le
+rôle B a ainsi développé et testé tout le code des modèles et du tableau de bord sur une table factice au même
+format (section~\ref{sec:factice}), qui sera simplement remplacée par les vraies tables.
+
+% ================================================================== 4
+\chapter{Préparation des données et indicateurs}
+\label{chap:roleA}
+
+\begin{avertissement}
+Ce chapitre correspond au rôle A. Les sections ci-dessous donnent la structure attendue ; leur contenu est
+à rédiger par BOUADOU Hasnaa.
+\end{avertissement}
+
+\section{Ingestion avec schémas explicites}
+\begin{acompleter}[{ par BOUADOU Hasnaa}]
+\begin{itemize}
+  \item Pourquoi un schéma explicite (\code{StructType}) plutôt que \code{inferSchema} : rapidité sur 10
+        millions de lignes, contrôle des types.
+  \item Traitement des valeurs \og ? \fg{} comme valeurs manquantes (\code{nullValue}).
+  \item Extrait de \code{src/schemas.py} et nombre de lignes lues par table.
+\end{itemize}
+\end{acompleter}
+
+\section{Nettoyage et stockage Parquet}
+\begin{acompleter}[{ par BOUADOU Hasnaa}]
+\begin{itemize}
+  \item Suppression des doublons, harmonisation de \code{imd\_band}, regroupement des clics identiques.
+  \item Choix du format Parquet (format en colonnes, compressé, relu rapidement) et partitionnement de
+        \code{studentVle} par session.
+  \item Gain mesuré entre la lecture des CSV et la lecture du Parquet.
+\end{itemize}
+\end{acompleter}
+
+\section{Calcul des indicateurs en Spark SQL}
+Les indicateurs sont calculés par une requête Spark SQL paramétrée par la date limite $L$ (14, 28 ou 56 jours
+selon l'horizon). Le format de la table produite, convenu entre les deux rôles, est le suivant.
+
+\begin{center}
+\small
+\begin{longtable}{p{5.4cm}p{1.6cm}p{7.2cm}}
+\toprule
+\textbf{Colonne} & \textbf{Type} & \textbf{Règle de calcul} \\
+\midrule
+\endhead
+\code{horizon\_semaines} & int & 2, 4 ou 8 \\
+\code{code\_module}, \code{code\_presentation}, \code{id\_student} & string, string, int & clé de l'inscription \\
+\code{gender}, \code{region}, \code{highest\_education}, \code{imd\_band}, \code{age\_band}, \code{disability} & string & profil de l'étudiant \\
+\code{num\_of\_prev\_attempts}, \code{studied\_credits} & int & parcours \\
+\code{date\_registration} & int & jour d'inscription par rapport au début du module (peut être vide) \\
+\code{label} & int & 1 si Fail ou Withdrawn, 0 sinon ; jamais utilisée comme variable \\
+\code{clics\_total}, \code{jours\_actifs} & int & clics et jours avec activité avant $L$ \\
+\code{clics\_derniere\_semaine} & int & clics entre $L-7$ et $L$ \\
+\code{clics\_forum}, \code{clics\_contenu}, \code{clics\_quiz}, \code{clics\_ressource}, \code{clics\_accueil} & int & clics par type de ressource avant $L$ \\
+\code{jours\_depuis\_\allowbreak derniere\_activite} & int & $L$ moins le dernier jour actif ($L+30$ si aucune activité) \\
+\code{nb\_devoirs\_dus}, \code{nb\_devoirs\_rendus}, \code{nb\_retards}, \code{nb\_devoirs\_manquants} & int & travail rendu avant $L$ \\
+\code{note\_moyenne} & double & moyenne des notes des devoirs rendus avant $L$ (peut être vide) \\
+\bottomrule
+\end{longtable}
+\end{center}
+
+\begin{acompleter}[{ par BOUADOU Hasnaa}]
+\begin{itemize}
+  \item Présentation de la requête (\code{createOrReplaceTempView} puis \code{spark.sql}) et de ses
+        sous-requêtes (inscrits, clics, devoirs).
+  \item Justification des indicateurs à partir de l'analyse exploratoire.
+  \item Effectifs de chaque table S2, S4, S8 (la population diminue avec les désinscriptions).
+\end{itemize}
+\end{acompleter}
+
+\section{Règles contre la fuite d'information}
+\begin{acompleter}[{ par BOUADOU Hasnaa}]
+Expliquer et justifier les quatre règles, qui garantissent que le modèle ne voit que ce qu'un enseignant
+saurait réellement à la date de prédiction :
+\begin{enumerate}
+  \item seules les lignes datées avant $L$ sont utilisées (clics avec \code{date} $< L$, devoirs avec
+        \code{date\_submitted} $< L$) ;
+  \item les étudiants désinscrits avant $L$ sont exclus ;
+  \item le résultat final ne sert qu'à construire l'étiquette ;
+  \item le découpage entraînement / test est temporel (2013 / 2014).
+\end{enumerate}
+\end{acompleter}
+
+\section{Contrôles qualité}
+\begin{acompleter}[{ par BOUADOU Hasnaa}]
+Unicité de la clé, absence de date postérieure à $L$, cohérence des effectifs entre S2, S4 et S8, valeurs
+manquantes limitées à \code{date\_registration} et \code{note\_moyenne}.
+\end{acompleter}
+
+% ================================================================== 5
+\chapter{Modélisation}
+\label{chap:modeles}
+
+\section{Formulation}
+Pour chaque horizon $h \in \{2, 4, 8\}$ semaines, on dispose d'une table où chaque inscription $i$ est
+décrite par un vecteur de variables $x_i$ et une étiquette $y_i \in \{0, 1\}$. On cherche un modèle qui
+estime la probabilité $p(y_i = 1 \mid x_i)$ qu'un étudiant soit à risque. Un étudiant est signalé quand
+cette probabilité dépasse un seuil $s$ (0,5 par défaut). Six modèles sont donc entraînés : deux algorithmes
+pour chacun des trois horizons.
+
+\section{Découpage temporel}
+Les modèles sont entraînés sur les sessions 2013 (2013B, 2013J) et évalués sur les sessions 2014 (2014B,
+2014J). Ce découpage imite la situation réelle : on prédit une nouvelle année à partir des précédentes. Un
+découpage aléatoire mélangerait les deux années et donnerait des scores trop optimistes, car le modèle
+verrait des étudiants de la même session à l'entraînement et au test.
+
+\section{Préparation des variables}
+Les variables passent par un \code{Pipeline} Spark ML, qui enchaîne des étapes dans un ordre fixe et
+s'applique de la même façon aux données d'entraînement et de test :
+\begin{enumerate}
+  \item \code{StringIndexer} puis \code{OneHotEncoder} : chaque variable catégorielle (module, genre, région,
+        niveau d'études, tranche IMD, tranche d'âge, handicap) devient un ensemble de colonnes 0/1 ;
+  \item \code{Imputer} : la date d'inscription manquante est remplacée par la médiane, calculée sur les
+        seules données d'entraînement ;
+  \item \code{VectorAssembler} : toutes les variables sont rassemblées en un seul vecteur ;
+  \item \code{StandardScaler} (régression logistique seulement) : les variables numériques sont mises à la
+        même échelle, ce qui rend leurs poids comparables.
+\end{enumerate}
+
+\paragraph{Notes manquantes.} À 2 semaines, presque aucun devoir n'a encore été rendu, si bien que
+\code{note\_moyenne} est vide pour la quasi-totalité des étudiants. Une imputation par la médiane échoue
+alors, faute de valeurs. Nous remplaçons donc une note vide par 0 et ajoutons une variable
+\code{a\_une\_note} (1 si une note existe), ce qui permet au modèle de distinguer \og pas encore de note \fg{}
+de \og note faible \fg{}.
+
+\section{Régression logistique}
+La régression logistique calcule un score linéaire $z = w_0 + \sum_j w_j x_j$, puis le transforme en
+probabilité avec la fonction sigmoïde :
+\begin{equation}
+  p(y = 1 \mid x) = \sigma(z) = \frac{1}{1 + e^{-z}}.
+\end{equation}
+Les poids $w_j$ sont appris en maximisant la vraisemblance sur les données d'entraînement, avec une légère
+régularisation (\code{regParam} $= 0{,}01$) qui limite le sur-apprentissage. Un poids positif augmente le
+risque, un poids négatif le diminue. Simple, rapide et interprétable, ce modèle sert de \textbf{référence}.
+
+\section{Random Forest}
+Un arbre de décision pose une suite de questions sur les variables (par exemple \og moins de 5 jours
+actifs ? \fg{}) jusqu'à une décision. Une Random Forest entraîne de nombreux arbres, chacun sur un
+échantillon tiré au hasard des étudiants et des variables, puis fait voter les arbres. Elle capte des effets
+combinés et non linéaires que la régression logistique ne voit pas. Nous utilisons 200 arbres de profondeur
+maximale 10. L'importance de chaque variable mesure sa contribution aux décisions des arbres, sans en
+indiquer le sens.
+
+\begin{acompleter}[{ : réglage des hyperparamètres}]
+Réglage par validation croisée (\code{CrossValidator}) sur les seules données 2013 : nombre d'arbres,
+profondeur maximale, paramètre de régularisation. Indiquer la grille testée et les valeurs retenues.
+\end{acompleter}
+
+\section{Développement sur une table factice}
+\label{sec:factice}
+Pour ne pas attendre les vraies tables d'indicateurs, le rôle B a écrit un générateur de table factice
+(\code{src/table\_factice.py}) : 5\,000 inscriptions inventées par horizon, avec exactement les 28 colonnes
+du contrat. Les étudiants à risque y sont, par construction, moins actifs et rendent moins de devoirs.
+Cette table a permis d'écrire, de tester et de déboguer tout le code des modèles, de l'export et du tableau
+de bord. Les chiffres obtenus sur elle valident le fonctionnement du code mais \textbf{ne sont pas des
+résultats} (annexe~\ref{ann:factice}).
+
+\section{Notions au-delà du cours}
+Le cours présente MLlib à travers un exemple de régression linéaire avec \code{VectorAssembler}. Le projet,
+qui traite une classification sur des données réelles et hétérogènes, utilise en plus :
+\begin{itemize}
+  \item \code{Pipeline}, pour enchaîner la préparation et le modèle sans risque d'incohérence entre
+        entraînement et test ;
+  \item \code{StringIndexer} et \code{OneHotEncoder}, pour les variables catégorielles ;
+  \item \code{Imputer} et \code{StandardScaler}, pour les valeurs manquantes et la mise à l'échelle ;
+  \item \code{LogisticRegression} et \code{RandomForestClassifier}, deux classifieurs ;
+  \item \code{BinaryClassificationEvaluator}, pour calculer l'AUC.
+\end{itemize}
+
+% ================================================================== 6
+\chapter{Évaluation}
+
+\section{Métriques}
+Sur le jeu de test, on compte les vrais positifs (VP, étudiants à risque correctement signalés), les faux
+positifs (FP, étudiants qui réussissent mais sont signalés) et les faux négatifs (FN, étudiants à risque
+non signalés).
+\begin{align}
+  \text{Rappel} &= \frac{VP}{VP + FN} &
+  \text{Précision} &= \frac{VP}{VP + FP} &
+  F_1 &= 2\,\frac{\text{Précision} \times \text{Rappel}}{\text{Précision} + \text{Rappel}}
+\end{align}
+Le \textbf{rappel} est la métrique prioritaire : manquer un étudiant en difficulté coûte plus cher qu'une
+alerte de trop. L'\textbf{AUC}, aire sous la courbe ROC, mesure la capacité du modèle à classer un étudiant
+à risque au-dessus d'un étudiant qui réussit, indépendamment du seuil : 0,5 correspond au hasard, 1 à un
+classement parfait.
+
+\section{Choix du seuil}
+Baisser le seuil $s$ signale davantage d'étudiants : le rappel augmente et la précision diminue. Le tableau
+de bord permet de régler ce seuil et affiche le rappel et la précision obtenus, afin de choisir un compromis
+selon les moyens d'accompagnement disponibles.
+
+\section{Critère de fiabilité}
+Nous considérons qu'un horizon est fiable lorsque l'AUC atteint \textcolor{orange}{\textbf{[seuil à
+confirmer, 0,80 proposé]}} sur le jeu de test 2014. Ce critère est fixé avant d'observer les résultats.
+
+% ================================================================== 7
+\chapter{Tableau de bord}
+
+\section{Principe}
+Après l'entraînement, le script \code{src/entrainer\_et\_exporter.py} exporte trois types de fichiers CSV
+(\code{src/export.py}) :
+\begin{itemize}
+  \item un fichier de prédictions par horizon et par modèle : étudiant, module, session, probabilité d'être
+        à risque, prédiction, étiquette réelle et quelques indicateurs ;
+  \item \code{outputs/metriques.csv} : rappel, précision, F1 et AUC des six modèles ;
+  \item \code{outputs/variables.csv} : poids de la régression logistique et importance des variables de la
+        Random Forest.
+\end{itemize}
+Le tableau de bord Streamlit (\code{dashboard/app.py}) lit uniquement ces fichiers. Il ne dépend donc pas
+de Spark et s'affiche instantanément.
+
+\section{Les onglets}
+\begin{description}
+  \item[Étudiants à risque.] Filtres par horizon, modèle, module et seuil de probabilité. Le nombre et la part
+        d'étudiants signalés, le rappel et la précision au seuil choisi, puis la liste des étudiants triés par
+        probabilité décroissante.
+  \item[Comparaison S2, S4, S8.] Un graphique par métrique montre l'évolution du rappel, de la précision, du F1
+        et de l'AUC quand on attend plus longtemps, pour les deux modèles.
+  \item[Courbes ROC.] La courbe de chaque modèle face à la diagonale du hasard, pour l'horizon choisi, avec
+        l'AUC.
+  \item[Variables.] Les poids de la régression logistique (en rouge ceux qui augmentent le risque, en vert
+        ceux qui le diminuent) et l'importance des variables pour la Random Forest.
+  \item[Quand ?] La semaine de décrochage prédite par l'analyse de survie, comparée à la semaine réelle
+        (chapitre~\ref{chap:extensions}).
+  \item[Équité.] Rappel, précision et faux négatifs par genre, tranche d'âge, handicap et indice IMD.
+  \item[En direct.] Le score de risque recalculé jour après jour par le flux Structured Streaming.
+\end{description}
+L'onglet \emph{Étudiants à risque} affiche aussi, pour chaque étudiant signalé, ses trois raisons principales,
+une action suggérée au tuteur, la semaine avant laquelle agir et une fiche détaillée.
+
+\begin{acompleter}[{ : captures d'écran}]
+Ajouter une capture de chaque onglet, obtenue avec les vraies données.
+\end{acompleter}
+
+% ================================================================== Extensions
+\chapter{Extensions : de l'alerte à l'action}
+\label{chap:extensions}
+
+Une probabilité de risque seule ne suffit pas à un tuteur : il doit savoir \emph{pourquoi} l'étudiant est
+signalé, \emph{quand} intervenir, si le score évolue, et si l'outil traite tous les étudiants de la même
+façon. Quatre extensions répondent à ces questions. Elles ne modifient aucun fichier du rôle A : elles lisent
+la table d'indicateurs et, si elles existent, les tables Parquet nettoyées, uniquement en lecture.
+
+\section{Explication individuelle des alertes}
+\label{sec:explication}
+Les variables de la régression logistique sont centrées et réduites sur les données d'entraînement
+(\code{StandardScaler(withMean=True)}). Pour un étudiant, la contribution de la variable $j$ au score vaut
+alors $\beta_j z_j$, où $z_j$ est son écart à l'étudiant moyen en écarts-types : une contribution positive
+le pousse vers « à risque ». Le script garde les trois plus fortes contributions positives de chaque étudiant
+avec les fonctions de tableaux de Spark (\code{transform}, \code{sort\_array}, \code{filter}, \code{slice}),
+sans fonction Python (UDF), et les écrit dans \code{outputs/explications/}.
+
+Le tableau de bord traduit chaque variable en phrase (« Note moyenne en dessous de la moyenne ») et associe à
+chaque famille de variables une action : contacter l'étudiant pour une baisse d'activité, rappeler les
+échéances pour les devoirs, proposer du tutorat pour les notes, encourager la participation au forum. L'action
+retenue est celle de la première raison sur laquelle on peut agir (les variables de profil, comme la tranche
+d'âge, expliquent le risque mais ne se corrigent pas).
+
+\paragraph{Limite.} Quand deux variables portent la même information (devoirs rendus et devoirs manquants,
+dont la somme est le nombre de devoirs dus), le modèle répartit son poids entre elles de façon arbitraire et
+une raison peut sembler contre-intuitive. Il faudra alors retirer l'une des deux.
+
+\section{Score en continu avec Structured Streaming}
+\label{sec:streaming}
+Dans un vrai déploiement, les clics arrivent chaque jour. Un simulateur rejoue les 56 premiers jours des
+sessions 2014 en déposant un fichier JSON par jour dans \code{data/flux/entree/} (vrais clics si les tables
+Parquet existent, clics factices sinon) : c'est \code{src/streaming\_simulateur.py}. Le script
+\code{src/streaming\_score.py} lit ce dossier en continu :
+\begin{enumerate}
+  \item chaque nouveau fichier forme un micro-batch (\code{maxFilesPerTrigger=1}, déclenchement toutes les
+        2 secondes) ;
+  \item une agrégation avec état garde les clics cumulés par étudiant, jour et type d'activité
+        (mode \code{complete}) ;
+  \item dans \code{foreachBatch}, les indicateurs de clics sont recalculés au jour courant avec les mêmes
+        règles que \code{src/indicateurs.py} (clics avant la date limite, dernière semaine, 30 jours ajoutés
+        en l'absence d'activité) ;
+  \item ils sont combinés aux colonnes de profil et de devoirs de l'horizon déjà atteint, et la régression
+        logistique sauvegardée de cet horizon (\code{modeles\_sauves/}) calcule le nouveau score ;
+  \item les scores sont écrits dans \code{outputs/flux/}, que l'onglet \emph{En direct} relit toutes les
+        3 secondes.
+\end{enumerate}
+\paragraph{Résultat sur les vrais clics.} Le simulateur a rejoué 1\,156\,924 événements des sessions 2014.
+Le nombre d'étudiants signalés passe de 8\,435 sur 16\,032 au jour 1 à 4\,001 au jour 27, puis 5\,506 sur
+15\,735 au jour 28 (modèle S4) et 4\,561 sur 15\,098 au jour 56 (modèle S8). Aux jours 14, 28 et 56, les scores
+du flux sont identiques, étudiant par étudiant, à ceux du calcul par lots (écart maximal de 0,00005, dû à
+l'arrondi) : le flux reproduit fidèlement les règles des indicateurs.
+
+\paragraph{Limites.} Avant le jour 14, le modèle S2 est appliqué à une activité incomplète : les scores du
+début sont pessimistes. Le changement de modèle aux jours 28 et 56 crée un saut dans la courbe.
+
+\section{Prédire la semaine de décrochage}
+\label{sec:survie}
+Le classifieur dit \emph{qui} est à risque ; une régression de survie dit \emph{quand}. Pour chaque inscription,
+la durée est le jour de désinscription, ou la fin du module si l'étudiant est resté inscrit : on sait alors
+seulement qu'il n'a pas décroché avant, c'est une observation \emph{censurée}. Le modèle AFT
+(\emph{Accelerated Failure Time}, loi de Weibull) de MLlib, \code{AFTSurvivalRegression}, sait utiliser ces
+observations, ce qu'une régression classique ne ferait pas. La durée est comptée à partir de la date de
+prédiction, pour ne prédire que le futur.
+
+Une première version apprenait sur tous les étudiants à risque de 2013, les « Fail » restés inscrits étant
+censurés. Sur les vraies données, plus de la moitié des étudiants à risque échouent sans se désinscrire : les
+semaines prédites partaient presque toutes après la fin du module (indice de concordance de 0,56 à 0,60). Le
+modèle apprend donc seulement sur les étudiants qui se sont désinscrits, et répond à la question « s'il
+abandonne, à quelle semaine ? ». Le classifieur dit qui est à risque, l'AFT dit quand. Il fournit trois
+quantiles : la semaine \emph{au plus tôt} (25~\%), affichée comme « agir avant la semaine », la semaine
+\emph{probable} (médiane) et la semaine \emph{au plus tard} (75~\%).
+
+L'évaluation porte sur les étudiants de 2014 qui se sont réellement désinscrits. Le modèle est comparé à une
+\emph{référence naïve} : annoncer à tous la semaine médiane d'abandon de 2013.
+
+\begin{table}[h]
+\centering
+\small
+\begin{tabular}{lccccc}
+\toprule
+\textbf{Horizon} & \textbf{Abandons 2014} & \textbf{Erreur médiane} & \textbf{Référence} &
+\textbf{Concord.} & \textbf{Alerte à temps} \\
+\midrule
+S2 & 3\,317 & 7 sem. & 7 sem. & 0,54 & 74~\% \\
+S4 & 3\,020 & 6 sem. & 7 sem. & 0,55 & 72~\% \\
+S8 & 2\,383 & 5 sem. & 6 sem. & 0,56 & 76~\% \\
+\bottomrule
+\end{tabular}
+\caption{Semaine d'abandon sur les sessions 2014 (étudiants qui se sont désinscrits)}
+\end{table}
+
+\paragraph{Lecture.} Le modèle fait à peine mieux que la référence : une semaine d'erreur médiane en moins à
+4 et 8 semaines, aucun gain à 2 semaines, et une concordance proche du hasard (0,5). Il prédit presque la même
+semaine pour tous (entre 16 et 21 pour 90~\% des abandons à 8 semaines), alors que les vrais abandons sont très
+étalés. Les indicateurs des premières semaines disent en partie \emph{qui} est à risque, mais presque pas
+\emph{quand} l'étudiant partira. Les colonnes de semaine du tableau de bord sont donc seulement indicatives.
+
+\section{Équité des erreurs}
+\label{sec:equite}
+Un outil d'alerte peut être bon en moyenne et moins bon pour certains étudiants. Le script
+\code{src/equite.py} relit les prédictions et calcule, par horizon, modèle et groupe (genre, tranche d'âge,
+handicap déclaré, indice de défavorisation IMD), le rappel, la précision, le nombre et le taux de faux négatifs
+et le taux de signalement (\code{outputs/equite.csv}). L'indicateur principal est l'\emph{écart de rappel}
+entre le groupe le mieux et le moins bien repéré : un rappel plus faible veut dire plus d'étudiants à risque
+laissés sans aide dans ce groupe. Les groupes de moins de 30 étudiants à risque sont écartés du résumé, car
+leurs chiffres varient trop par hasard. L'onglet \emph{Équité} refait ce calcul pour n'importe quel seuil.
+
+\paragraph{Résultats (sessions 2014, seuil 0,5).} Les écarts sont importants pour la régression logistique :
+
+\begin{table}[h]
+\centering
+\begin{tabular}{lccc}
+\toprule
+\textbf{Écart de rappel entre groupes} & \textbf{S2} & \textbf{S4} & \textbf{S8} \\
+\midrule
+Indice IMD (régression logistique)    & 55 pts & 40 pts & 30 pts \\
+Tranche d'âge (régression logistique) & 40 pts & 40 pts & 33 pts \\
+Indice IMD (Random Forest)            & 25 pts & 14 pts & --- \\
+\bottomrule
+\end{tabular}
+\caption{Plus grand écart de rappel entre groupes (groupes d'au moins 30 étudiants à risque)}
+\end{table}
+
+À 2 semaines, la régression logistique repère 76~\% des étudiants à risque des zones les plus défavorisées
+(IMD 0-10~\%), mais seulement 33~\% de ceux des zones les plus favorisées (90-100~\%) et 21~\% de ceux dont
+l'indice est inconnu. Les écarts liés au handicap (22 points à 2 semaines, 14 à 4 semaines) et au genre
+(13 points à 8 semaines) sont plus faibles. Le groupe des 55 ans et plus est petit (36 à 46 étudiants à
+risque) : son écart doit être lu avec prudence.
+
+\paragraph{Interprétation.} Une hypothèse, à vérifier : avec peu d'activité observée, le modèle s'appuie
+sur le profil (IMD, âge) comme raccourci, et un étudiant d'une zone favorisée qui décroche ressemble moins au
+« profil type » du décrochage, donc passe plus souvent inaperçu. Cette lecture est cohérente avec la baisse
+de l'écart quand l'activité observée s'allonge (de 55 à 30 points pour l'IMD entre 2 et 8 semaines) et avec
+l'écart plus faible de la Random Forest.
+
+\paragraph{Pistes.} On peut abaisser le seuil pour les groupes les moins bien repérés, ou retirer les
+variables de profil du modèle, au prix d'une précision plus faible et d'une AUC un peu moindre. Ce compromis
+doit être tranché avec l'équipe pédagogique : manquer un étudiant à risque coûte plus cher qu'une fausse
+alerte.
+
+% ================================================================== 8
+\chapter{Mise en œuvre de Spark}
+
+Le projet applique les notions du cours sur Apache Spark :
+\begin{description}
+  \item[SparkSession.] Point d'entrée unique, créée en mode local (\code{src/spark\_session.py}), avec un
+        niveau de logs limité aux erreurs (\code{setLogLevel("ERROR")}).
+  \item[Schéma explicite.] Lecture des CSV avec \code{StructType} et \code{StructField}.
+  \item[Format Parquet.] Format en colonnes et compressé, recommandé par le cours pour limiter la mémoire et
+        accélérer les relectures.
+  \item[Spark SQL.] Les indicateurs sont calculés par des requêtes SQL sur des vues temporaires
+        (\code{createOrReplaceTempView}).
+  \item[Évaluation paresseuse.] Les transformations (\code{filter}, \code{withColumn}, \code{join},
+        \code{groupBy}, \code{transform}) ne font que construire un plan ; les calculs sont déclenchés par les
+        actions (\code{count}, \code{first}, \code{write}, et \code{fit} qui en lance plusieurs).
+  \item[Mise en cache.] Les données d'entraînement, de test et les prédictions sont réutilisées par
+        plusieurs actions ; elles sont gardées en mémoire avec \code{cache()}.
+  \item[Shuffle.] Les agrégations et jointures du calcul des indicateurs redistribuent les données entre
+        partitions ; le nombre de partitions de shuffle est réglé à 16 pour le mode local.
+  \item[Petits fichiers.] \code{coalesce(1)} à l'écriture produit un seul fichier CSV par modèle.
+  \item[Structured Streaming.] Source de fichiers lue en continu, agrégation avec état et
+        \code{foreachBatch} pour le score en direct (section~\ref{sec:streaming}).
+  \item[MLlib au-delà de la classification.] Régression de survie \code{AFTSurvivalRegression}
+        (section~\ref{sec:survie}).
+  \item[Fonctions d'ordre supérieur.] \code{transform}, \code{filter} et \code{sort\_array} sur des tableaux,
+        pour classer les contributions de chaque étudiant sans UDF (section~\ref{sec:explication}).
+  \item[Spark UI.] L'interface web (port 4040) permet de suivre les jobs, le DAG et les étapes pendant
+        l'exécution.
+\end{description}
+
+% ================================================================== 9
+\chapter{Résultats et discussion}
+
+Les modèles sont entraînés sur les sessions 2013 et évalués sur les sessions 2014, avec les tables
+d'indicateurs calculées sur OULAD (28\,128, 27\,553 et 26\,532 inscriptions à 2, 4 et 8 semaines).
+
+\section{Performances des six modèles}
+\begin{table}[h]
+\centering
+\begin{tabular}{llcccc}
+\toprule
+\textbf{Horizon} & \textbf{Modèle} & \textbf{Rappel} & \textbf{Précision} & \textbf{F1} & \textbf{AUC} \\
+\midrule
+S2 & Régression logistique & 0,510 & 0,662 & 0,576 & 0,716 \\
+S2 & Random Forest         & 0,503 & 0,662 & 0,571 & 0,716 \\
+S4 & Régression logistique & 0,557 & 0,700 & 0,620 & 0,761 \\
+S4 & Random Forest         & 0,602 & 0,694 & 0,645 & 0,766 \\
+S8 & Régression logistique & 0,568 & 0,782 & 0,658 & \textbf{0,813} \\
+S8 & Random Forest         & 0,608 & 0,730 & 0,664 & 0,804 \\
+\bottomrule
+\end{tabular}
+\caption{Métriques sur les sessions 2014 (seuil 0,5)}
+\end{table}
+
+\section{Réponse à la problématique}
+La qualité augmente avec l'horizon : l'AUC gagne environ 0,05 entre 2 et 4 semaines, puis encore 0,04 à
+8 semaines. Le critère de fiabilité fixé au départ (AUC $\geq$ 0,80) n'est atteint qu'à \textbf{8 semaines}.
+À 2 semaines, le modèle reste utile pour un premier repérage, mais il manque la moitié des étudiants à risque
+au seuil 0,5. Le compromis est donc : agir tôt avec un outil moins sûr, ou attendre 8 semaines pour un
+signalement fiable, alors qu'une partie des étudiants a déjà décroché.
+
+\section{Régression logistique ou Random Forest ?}
+Les deux modèles sont très proches (écart d'AUC inférieur à 0,01). La Random Forest a un meilleur rappel à 4
+et 8 semaines, la régression logistique une meilleure précision et la meilleure AUC à 8 semaines. La
+régression logistique a l'avantage d'être lisible : ses poids donnent le sens de chaque variable et
+permettent d'expliquer chaque alerte (chapitre~\ref{chap:extensions}).
+
+\section{Variables les plus influentes}
+À 8 semaines, les variables qui pèsent le plus sont les mêmes pour les deux modèles :
+\begin{itemize}
+  \item la \textbf{note moyenne} aux premiers devoirs (poids $-1{,}03$ ; 18~\% de l'importance de la Random
+        Forest) : c'est le meilleur signal ;
+  \item le \textbf{nombre de devoirs non rendus} ($+0{,}59$) et les retards ($+0{,}27$) ;
+  \item la \textbf{régularité} : jours depuis la dernière connexion ($+0{,}39$), jours actifs ($-0{,}38$),
+        clics de la dernière semaine ;
+  \item le \textbf{module} : FFF augmente le risque, GGG et BBB le diminuent.
+\end{itemize}
+Le poids positif de « au moins une note » ($+0{,}53$) se lit avec la note moyenne : un étudiant sans note a
+une note moyenne mise à 0, et ce poids compense en partie. Sur le plan pédagogique, le travail rendu et sa
+réussite comptent plus que le volume de clics : un tuteur doit surveiller d'abord les devoirs.
+
+\section{Effet du seuil de décision}
+\begin{table}[h]
+\centering
+\begin{tabular}{cccc}
+\toprule
+\textbf{Seuil} & \textbf{Rappel} & \textbf{Précision} & \textbf{Étudiants signalés} \\
+\midrule
+0,3 & 0,792 & 0,616 & 8\,083 (53,5~\%) \\
+0,4 & 0,676 & 0,701 & 6\,056 (40,1~\%) \\
+0,5 & 0,568 & 0,782 & 4\,561 (30,2~\%) \\
+\bottomrule
+\end{tabular}
+\caption{Régression logistique à 8 semaines selon le seuil}
+\end{table}
+Baisser le seuil à 0,3 repère près de 80~\% des étudiants à risque, mais signale plus de la moitié des
+inscrits. Le seuil se choisit selon les moyens de l'équipe : combien d'étudiants peut-elle contacter ?
+
+\section{Limites}
+\begin{itemize}
+  \item La population change selon l'horizon : les étudiants déjà désinscrits sont exclus, donc les
+        abandons les plus précoces ne sont pas prédits à 8 semaines.
+  \item L'étiquette regroupe échec et abandon, qui n'appellent pas les mêmes actions.
+  \item Les données viennent d'une seule université à distance et de 2013-2014.
+  \item Les écarts d'équité (section~\ref{sec:equite}) et la faible précision sur la date d'abandon
+        (section~\ref{sec:survie}) limitent un usage automatique : l'outil aide le tuteur, il ne décide pas.
+\end{itemize}
+
+% ================================================================== 10
+\chapter{Conclusion et perspectives}
+
+Ce projet met en place, avec Apache Spark, une chaîne complète de détection précoce des étudiants à risque :
+ingestion et stockage des données d'OULAD, calcul d'indicateurs sans fuite d'information à trois dates de
+prédiction, modèles de classification MLlib évalués selon un découpage temporel, et tableau de bord
+exploitable par une équipe pédagogique. L'organisation autour d'un format de table d'indicateurs fixé dès le
+départ a permis aux deux membres du binôme de travailler en parallèle.
+
+Sur les sessions 2014, la détection est possible dès 2 semaines (AUC 0,72) mais ne devient fiable qu'à
+8 semaines (AUC 0,81 pour la régression logistique). Les devoirs, leur note et la régularité de connexion
+sont les meilleurs signaux. Les extensions montrent aussi les limites de l'outil : il repère moins bien les
+étudiants à risque des zones favorisées, et la date d'abandon reste difficile à prévoir avec les seules
+données des premières semaines.
+
+\paragraph{Perspectives.}
+\begin{itemize}
+  \item Prédire séparément l'abandon et l'échec, qui n'appellent pas les mêmes actions.
+  \item Ajouter des indicateurs de tendance (évolution de l'activité d'une semaine à l'autre).
+  \item Brancher le flux Structured Streaming sur une vraie source (Kafka) plutôt que sur des fichiers.
+  \item Corriger les écarts d'équité éventuels (seuil adapté par groupe, rééchantillonnage) et mesurer leur coût.
+  \item Exécuter le pipeline sur un cluster pour des volumes plus importants, sans changer le code.
+\end{itemize}
+
+% ================================================================== Annexes
+\appendix
+
+\chapter{Exécution du projet}
+\label{ann:commandes}
+Depuis le dossier du projet, avec Docker Desktop démarré :
+\begin{lstlisting}[language=bash]
+docker compose up -d     # Spark + Jupyter (8888) et tableau de bord (8501)
+
+# Pipeline complet (ingestion, indicateurs, modèles, export)
+docker exec -it oulad-spark bash -c \
+  "cd work && spark-submit --driver-memory 4g src/pipeline.py"
+
+# Modèles et export seuls, à partir des tables de data/features/
+docker exec -it oulad-spark bash -c \
+  "cd work && spark-submit --driver-memory 4g src/entrainer_et_exporter.py"
+
+# Extensions : semaine de décrochage, puis équité
+docker exec -it oulad-spark bash -c "cd work && spark-submit --driver-memory 4g src/survie.py"
+docker exec -it oulad-spark bash -c "cd work && spark-submit --driver-memory 2g src/equite.py"
+
+# Score en direct : le flux, puis le simulateur dans un 2e terminal
+docker exec -it oulad-spark bash -c "cd work && spark-submit --driver-memory 3g src/streaming_score.py"
+docker exec -it oulad-spark bash -c \
+  "cd work && spark-submit --driver-memory 1g src/streaming_simulateur.py 3"
+\end{lstlisting}
+Le tableau de bord est accessible sur \url{http://localhost:8501}, Jupyter sur \url{http://localhost:8888}
+et la Spark UI sur \url{http://localhost:4040} pendant un traitement.
+
+\chapter{Validation du code sur la table factice}
+\label{ann:factice}
+\begin{avertissement}
+Les valeurs ci-dessous sont obtenues sur la \textbf{table factice} décrite en
+section~\ref{sec:factice}. Elles montrent seulement que le code fonctionne de bout en bout et que les
+métriques réagissent comme attendu (elles augmentent avec l'horizon). Elles ne sont pas des résultats du
+projet.
+\end{avertissement}
+
+\begin{table}[h]
+\centering
+\begin{tabular}{llcccc}
+\toprule
+\textbf{Horizon} & \textbf{Modèle} & \textbf{Rappel} & \textbf{Précision} & \textbf{F1} & \textbf{AUC} \\
+\midrule
+S2 & Régression logistique & 0,778 & 0,733 & 0,755 & 0,816 \\
+S2 & Random Forest         & 0,747 & 0,756 & 0,751 & 0,817 \\
+S4 & Régression logistique & 0,863 & 0,811 & 0,836 & 0,916 \\
+S4 & Random Forest         & 0,857 & 0,824 & 0,840 & 0,921 \\
+S8 & Régression logistique & 0,887 & 0,894 & 0,890 & 0,956 \\
+S8 & Random Forest         & 0,883 & 0,892 & 0,887 & 0,957 \\
+\bottomrule
+\end{tabular}
+\caption{Métriques sur la table factice (validation du code uniquement)}
+\end{table}
+
+\paragraph{Extensions.} Avec les mêmes données factices (et des durées de désinscription elles aussi
+inventées), la chaîne des extensions s'exécute de bout en bout :
+\begin{table}[h]
+\centering
+\begin{tabular}{lccc}
+\toprule
+\textbf{Mesure} & \textbf{S2} & \textbf{S4} & \textbf{S8} \\
+\midrule
+Survie : indice de concordance       & 0,74 & 0,72 & 0,72 \\
+Survie : erreur médiane (semaines)   & 3    & 4    & 4    \\
+Survie : alerte avant l'abandon      & 78~\% & 75~\% & 72~\% \\
+Équité : écart de rappel max.\textsuperscript{*} & 12 pts & 7 pts & 4 pts \\
+\bottomrule
+\end{tabular}
+\caption{Extensions sur la table factice (validation du code uniquement). \textsuperscript{*}Régression logistique, attribut le plus inégal (souvent l'indice IMD).}
+\end{table}
+Le flux Structured Streaming a traité les 56 jours simulés, un micro-batch par jour, en changeant de modèle aux
+jours 28 et 56. Les attributs de profil de la table factice étant tirés au hasard, indépendamment du risque,
+les écarts d'équité observés ici ne viennent que du hasard.
+
+\end{document}
