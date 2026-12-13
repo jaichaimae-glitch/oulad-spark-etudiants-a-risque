@@ -202,7 +202,7 @@ with onglets[0]:
                        "semaine_tot": st.column_config.NumberColumn(
                            "Agir avant la semaine", help="25 % de risque d'avoir décroché à cette semaine (analyse de survie)."),
                        "semaine_probable": st.column_config.NumberColumn(
-                           "Décrochage probable (semaine)", help="Semaine médiane prédite ; vide = pas avant la fin du module.")})
+                           "Décrochage probable (semaine)", help="Semaine médiane prédite si l'étudiant abandonne ; vide = après la fin du module.")})
 
     # Fiche d'un étudiant : ses trois raisons, avec leur poids dans la décision
     if not explications.empty and not signales.empty:
@@ -308,8 +308,9 @@ with onglets[4]:
                 "la semaine de décrochage.")
     else:
         st.markdown("Le classifieur dit **qui** est à risque ; une régression de survie AFT (MLlib) estime "
-                    "**quand** il risque de se désinscrire. Elle apprend sur les étudiants à risque de 2013 : "
-                    "ceux qui sont restés inscrits jusqu'au bout comptent comme observations *censurées*.")
+                    "**quand** il risque de se désinscrire, s'il abandonne. Elle apprend sur les étudiants de 2013 "
+                    "qui se sont désinscrits, et elle est comparée à une référence naïve : annoncer à tous la "
+                    "semaine médiane d'abandon de 2013.")
         if not survie_metriques.empty:
             hs = st.radio("Horizon", sorted(survie_metriques.horizon_semaines.unique()), horizontal=True,
                           format_func=lambda h: f"S{h}", key="horizon_survie")
@@ -318,7 +319,10 @@ with onglets[4]:
             k1.metric("Indice de concordance", f"{m.c_index:.2f}",
                       help="Probabilité que, de deux étudiants, celui qui décroche le premier ait la semaine "
                            "prédite la plus tôt (0,5 = hasard, 1 = parfait).")
+            reference = m.get("erreur_mediane_reference")
             k2.metric("Erreur médiane", f"{m.erreur_mediane_semaines:.0f} sem.",
+                      delta=(f"{m.erreur_mediane_semaines - reference:+.0f} sem. vs référence"
+                             if pd.notna(reference) else None), delta_color="inverse",
                       help="Écart entre semaine prédite et semaine réelle, pour ceux qui ont décroché.")
             k3.metric("À 2 semaines près", f"{m.part_a_2_semaines_pres:.0%}")
             k4.metric("Alerte à temps", f"{m.part_alerte_a_temps:.0%}",
