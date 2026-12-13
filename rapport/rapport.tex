@@ -11,6 +11,10 @@
 \usepackage{longtable}
 \usepackage{xcolor}
 \usepackage{tikz}
+\usepackage{pgfplots}
+\usepackage{graphicx}
+\graphicspath{{figures/}}
+\pgfplotsset{compat=1.17}
 \usetikzlibrary{positioning,fit,arrows.meta,backgrounds}
 \usepackage[most]{tcolorbox}
 \usepackage{listings}
@@ -53,7 +57,7 @@
 \vspace{0.3cm}
 {\Large\bfseries JAI Chaimae \quad et \quad BOUADOU Hasnaa\par}
 \vspace{1.5cm}
-{\large Encadrant : \textcolor{orange}{[à compléter]}\par}
+{\large Encadrant : Mohammed EL HAZAZI\par}
 \vfill
 {\large Décembre 2026\par}
 \end{titlepage}
@@ -153,16 +157,88 @@ La tâche est une classification binaire. La classe \og à risque \fg{} ($y=1$) 
 \emph{Distinction}.
 
 \section{Analyse exploratoire}
-\begin{acompleter}[{ par BOUADOU Hasnaa}]
+
+\paragraph{Résultats finaux.} Les 32\,593 inscriptions concernent 28\,785 étudiants distincts. Plus de la
+moitié n'aboutit pas à une réussite : la classe à risque est majoritaire dans les données brutes.
+
+\begin{table}[h]
+\centering
+\begin{tabular}{lrr}
+\toprule
+\textbf{Résultat final} & \textbf{Inscriptions} & \textbf{Part} \\
+\midrule
+Pass        & 12\,361 & 37,9~\% \\
+Distinction &  3\,024 &  9,3~\% \\
+Fail        &  7\,052 & 21,6~\% \\
+Withdrawn   & 10\,156 & 31,2~\% \\
+\midrule
+\textbf{À risque (Fail + Withdrawn)} & \textbf{17\,208} & \textbf{52,8~\%} \\
+\bottomrule
+\end{tabular}
+\caption{Répartition des résultats finaux}
+\end{table}
+
+\paragraph{Abandon par module et par session.} Les taux varient beaucoup d'un module à l'autre, ce qui
+justifie de garder le module comme variable. CCC perd 44,5~\% de ses inscrits par abandon, GGG seulement
+11,5~\%, mais GGG a le taux d'échec le plus élevé (28,7~\%). Les sessions de 2014 ont plus d'abandons
+(33,5 et 34,0~\%) que celles de 2013 (28,8 et 26,8~\%) : la population de test n'est pas tout à fait celle
+d'entraînement.
+
+\begin{table}[h]
+\centering
+\small
+\begin{tabular}{lrrr@{\hspace{1.2cm}}lrrr}
+\toprule
+\textbf{Module} & \textbf{Inscr.} & \textbf{Withdr.} & \textbf{Fail} &
+\textbf{Session} & \textbf{Inscr.} & \textbf{Withdr.} & \textbf{Fail} \\
+\midrule
+AAA & 748    & 16,8~\% & 12,2~\% & 2013B & 4\,684  & 28,8~\% & 26,5~\% \\
+BBB & 7\,909 & 30,2~\% & 22,3~\% & 2013J & 8\,845  & 26,8~\% & 22,6~\% \\
+CCC & 4\,434 & 44,5~\% & 17,6~\% & 2014B & 7\,804  & 33,5~\% & 23,5~\% \\
+DDD & 6\,272 & 35,9~\% & 22,5~\% & 2014J & 11\,260 & 34,0~\% & 17,6~\% \\
+EEE & 2\,934 & 24,6~\% & 19,2~\% &       &         &         &         \\
+FFF & 7\,762 & 31,0~\% & 22,0~\% &       &         &         &         \\
+GGG & 2\,534 & 11,5~\% & 28,7~\% &       &         &         &         \\
+\bottomrule
+\end{tabular}
+\caption{Abandon (Withdrawn) et échec (Fail) par module et par session}
+\end{table}
+
+\paragraph{Valeurs manquantes.} Elles sont rares, à une exception près qui n'en est pas une :
 \begin{itemize}
-  \item Nombre de lignes de chaque table après ingestion.
-  \item Répartition des résultats finaux (Pass, Distinction, Fail, Withdrawn) et part de la classe à risque.
-  \item Taux d'abandon par module et par session.
-  \item Valeurs manquantes par colonne (\code{imd\_band}, \code{date\_registration}, \code{score}\dots).
-  \item Évolution des clics semaine par semaine pour les étudiants qui réussissent et ceux qui sont à risque
-        (graphique), qui justifie le choix des indicateurs.
+  \item \code{imd\_band} : 1\,111 inscriptions (3,4~\%), gardées dans une catégorie « Inconnu » ;
+  \item \code{date\_registration} : 45 (0,1~\%), complétées par la médiane dans le modèle ;
+  \item \code{score} : 173 notes (0,1~\%) ; \code{date} des devoirs : 11 examens sans date ;
+  \item \code{date\_unregistration} : 22\,521 (69,1~\%), ce qui est normal : l'étudiant ne s'est pas
+        désinscrit. Seuls 93 « Withdrawn » n'ont pas de date, et 9 « Fail » en ont une.
 \end{itemize}
-\end{acompleter}
+
+\paragraph{Activité semaine par semaine.} Dès les semaines qui précèdent le début du module, les étudiants
+qui réussiront cliquent plus de deux fois plus que les étudiants à risque (figure~\ref{fig:clics}). L'écart se
+maintient ensuite et s'accentue, en partie parce que certains étudiants à risque ont déjà quitté le module.
+C'est ce qui justifie de mesurer l'activité dès la semaine 2.
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}
+\begin{axis}[width=13cm,height=6.5cm,xlabel={Semaine du module},ylabel={Clics moyens par inscription},
+  xmin=-2,xmax=12,ymin=0,xtick={-2,0,2,4,6,8,10,12},grid=major,grid style={gray!20},
+  legend pos=north east,legend style={font=\small,draw=none}]
+\addplot[thick,color=bleu,mark=*,mark size=1.5pt] coordinates {(-2,28.6)(-1,45.2)(0,87.5)(1,79.3)(2,97.4)(3,74.6)(4,69.4)(5,58.7)(6,65.4)(7,62.2)(8,47.1)(9,52.6)(10,33.9)(11,30.1)(12,43.6)};
+\addlegendentry{Réussite (Pass, Distinction)}
+\addplot[thick,color=orange!90!black,mark=square*,mark size=1.5pt] coordinates {(-2,12.0)(-1,19.2)(0,38.8)(1,33.5)(2,47.0)(3,30.0)(4,25.4)(5,19.0)(6,20.0)(7,19.2)(8,12.0)(9,14.6)(10,7.2)(11,6.6)(12,9.3)};
+\addlegendentry{À risque (Fail, Withdrawn)}
+\end{axis}
+\end{tikzpicture}
+\caption{Clics moyens par inscription et par semaine (toutes sessions)}
+\label{fig:clics}
+\end{figure}
+
+\paragraph{Devoirs disponibles à chaque horizon.} OULAD compte 106 devoirs notés par un tuteur (TMA), 76 quiz
+corrigés automatiquement (CMA) et 24 examens. En moyenne par module et session, la date limite de 0,05 devoir
+tombe avant le jour 14, 0,8 avant le jour 28 et 1,8 avant le jour 56. À 2 semaines, presque aucun étudiant n'a
+encore de note : le modèle repose alors surtout sur les clics et le profil, ce qui explique en partie sa plus
+faible performance.
 
 % ================================================================== 3
 \chapter{Architecture et environnement}
@@ -208,44 +284,89 @@ Les traitements sont lancés avec \code{spark-submit}, en donnant 4\,Go de mémo
 
 \section{Organisation du code et du travail en binôme}
 \label{sec:contrat}
-Le code est versionné sur GitHub. Chaque rôle travaille sur sa branche (\code{donnees} pour le rôle A,
-\code{modeles} pour le rôle B), et les deux branches sont fusionnées dans \code{main} après relecture
-croisée. Les données ne passent jamais par GitHub : chacun télécharge OULAD et relance le pipeline localement.
+Le code est versionné sur GitHub. Le rôle B a travaillé sur la branche \code{modeles}, le rôle A a publié ses
+notebooks sur \code{main}, puis les deux ont été fusionnées dans \code{main} ; la correction du nettoyage a
+fait l'objet d'un commit séparé pour être relue. Les données ne passent jamais par GitHub : chacun télécharge OULAD et relance le pipeline localement.
 
 Pour que les deux rôles avancent en même temps, le format de la table d'indicateurs a été fixé dès le début,
 comme un contrat : une table Parquet par horizon (\code{data/features/S2}, \code{S4}, \code{S8}) avec 28
 colonnes identiques, et une ligne par inscription identifiée par le triplet (module, session, étudiant). Le
 rôle B a ainsi développé et testé tout le code des modèles et du tableau de bord sur une table factice au même
-format (section~\ref{sec:factice}), qui sera simplement remplacée par les vraies tables.
+format (section~\ref{sec:factice}), qui a ensuite simplement été remplacée par les vraies tables.
 
 % ================================================================== 4
 \chapter{Préparation des données et indicateurs}
 \label{chap:roleA}
 
-\begin{avertissement}
-Ce chapitre correspond au rôle A. Les sections ci-dessous donnent la structure attendue ; leur contenu est
-à rédiger par BOUADOU Hasnaa.
-\end{avertissement}
+Ce chapitre correspond au rôle A (BOUADOU Hasnaa). Les traitements ont été exécutés dans les notebooks
+\code{01\_ingestion.ipynb} et \code{02\_indicateurs.ipynb}, qui appellent les modules de \code{src/}.
 
 \section{Ingestion avec schémas explicites}
-\begin{acompleter}[{ par BOUADOU Hasnaa}]
-\begin{itemize}
-  \item Pourquoi un schéma explicite (\code{StructType}) plutôt que \code{inferSchema} : rapidité sur 10
-        millions de lignes, contrôle des types.
-  \item Traitement des valeurs \og ? \fg{} comme valeurs manquantes (\code{nullValue}).
-  \item Extrait de \code{src/schemas.py} et nombre de lignes lues par table.
-\end{itemize}
-\end{acompleter}
+Chaque CSV est lu avec un schéma déclaré à l'avance (\code{src/schemas.py}) plutôt qu'avec
+\code{inferSchema}. Inférer les types obligerait Spark à parcourir une première fois les fichiers, dont
+studentVle et ses 10 millions de lignes, et pourrait mal typer une colonne (une date lue comme texte). Le
+schéma explicite fixe chaque type (\code{IntegerType} pour les dates en jours, \code{DoubleType} pour les
+notes et les pondérations, \code{StringType} pour les catégories). L'option \code{mode=FAILFAST} arrête la
+lecture à la première ligne non conforme, et \code{nullValue="?"} transforme en valeur manquante le
+« ? » qu'OULAD utilise pour les données absentes.
+
+\begin{lstlisting}[language=Python]
+spark.read.option("header", True).option("nullValue", "?") \
+     .option("mode", "FAILFAST").schema(TABLES[nom]).csv(f"data/raw/{nom}.csv")
+\end{lstlisting}
+
+\begin{table}[h]
+\centering
+\begin{tabular}{lrr}
+\toprule
+\textbf{Table} & \textbf{Lignes lues (CSV)} & \textbf{Lignes après nettoyage} \\
+\midrule
+courses             & 22          & 22 \\
+assessments         & 206         & 206 \\
+vle                 & 6\,364      & 6\,364 \\
+studentInfo         & 32\,593     & 32\,593 \\
+studentRegistration & 32\,593     & 32\,593 \\
+studentAssessment   & 173\,912    & 173\,912 \\
+studentVle          & 10\,655\,280 & 8\,459\,320 \\
+\bottomrule
+\end{tabular}
+\caption{Nombre de lignes par table}
+\end{table}
 
 \section{Nettoyage et stockage Parquet}
-\begin{acompleter}[{ par BOUADOU Hasnaa}]
+Le nettoyage (\code{src/nettoyage.py}) applique trois règles :
 \begin{itemize}
-  \item Suppression des doublons, harmonisation de \code{imd\_band}, regroupement des clics identiques.
-  \item Choix du format Parquet (format en colonnes, compressé, relu rapidement) et partitionnement de
-        \code{studentVle} par session.
-  \item Gain mesuré entre la lecture des CSV et la lecture du Parquet.
+  \item suppression des doublons exacts dans toutes les tables \emph{sauf studentVle} ;
+  \item harmonisation de \code{imd\_band} : la valeur « 10-20 » devient « 10-20\% » comme les autres
+        tranches, et les valeurs manquantes deviennent « Inconnu », une catégorie à part entière ;
+  \item dans studentVle, les lignes d'un même étudiant sur une même ressource le même jour sont
+        additionnées : on passe de 10\,655\,280 à 8\,459\,320 lignes, sans perte de clics
+        (39\,605\,099 clics au total).
 \end{itemize}
-\end{acompleter}
+
+\paragraph{Une correction importante.} La première version supprimait aussi les lignes identiques de
+studentVle avant de les additionner. Or dans OULAD, deux lignes identiques (même étudiant, ressource, jour et
+nombre de clics) correspondent à deux sessions réelles. Cette suppression faisait perdre 1\,262\,036 clics,
+soit 3,2~\% du total. Elle a été retirée, et les tables ont été recalculées.
+
+\paragraph{Parquet.} Les tables nettoyées sont écrites au format Parquet, en colonnes et compressé.
+studentVle est partitionnée par session (\code{partitionBy("code\_presentation")}), ce qui permet de ne lire
+que les sessions utiles. Le gain mesuré sur studentVle est net :
+
+\begin{table}[h]
+\centering
+\begin{tabular}{lcc}
+\toprule
+ & \textbf{CSV brut} & \textbf{Parquet} \\
+\midrule
+Taille sur le disque & 433 Mo & 43 Mo \\
+Lecture complète (\code{count}) & 12,6 s & 2,4 s \\
+\bottomrule
+\end{tabular}
+\caption{studentVle : CSV et Parquet}
+\end{table}
+Le fichier est 10 fois plus petit et se relit 5 fois plus vite, ce qui compte puisque les indicateurs sont
+recalculés pour trois horizons.
 
 \section{Calcul des indicateurs en Spark SQL}
 Les indicateurs sont calculés par une requête Spark SQL paramétrée par la date limite $L$ (14, 28 ou 56 jours
@@ -274,33 +395,88 @@ selon l'horizon). Le format de la table produite, convenu entre les deux rôles,
 \end{longtable}
 \end{center}
 
-\begin{acompleter}[{ par BOUADOU Hasnaa}]
-\begin{itemize}
-  \item Présentation de la requête (\code{createOrReplaceTempView} puis \code{spark.sql}) et de ses
-        sous-requêtes (inscrits, clics, devoirs).
-  \item Justification des indicateurs à partir de l'analyse exploratoire.
-  \item Effectifs de chaque table S2, S4, S8 (la population diminue avec les désinscriptions).
-\end{itemize}
-\end{acompleter}
+Les tables Parquet sont enregistrées comme vues temporaires (\code{createOrReplaceTempView}), puis une seule
+requête \code{spark.sql} (\code{src/indicateurs.py}), paramétrée par $L$, construit la table. Elle se compose
+de quatre sous-requêtes (\code{WITH}) :
+\begin{description}
+  \item[inscrits.] Jointure de studentInfo et studentRegistration : profil, date d'inscription et étiquette,
+        pour les seuls étudiants encore inscrits à la date $L$.
+  \item[clics.] Agrégation de studentVle joint à vle (type de ressource) sur les jours $< L$ : total,
+        jours distincts, dernière semaine, clics par type, dernier jour actif.
+  \item[devoirs\_dus.] Nombre de devoirs (hors examen) dont la date limite est avant $L$, par module et session.
+  \item[devoirs.] Pour chaque étudiant, devoirs rendus avant $L$, retards et note moyenne.
+\end{description}
+Les trois dernières sont jointes aux inscrits par jointure externe gauche : un étudiant sans clic ni devoir
+garde une ligne, avec 0 clic et 0 devoir rendu.
+
+Le choix des indicateurs découle de l'analyse exploratoire : l'écart d'activité entre les deux groupes
+apparaît dès les premières semaines (volume de clics, jours actifs, régularité), et les devoirs, rares au
+début, deviennent un signal fort dès qu'il y en a (rendus, retards, note).
+
+\begin{table}[h]
+\centering
+\begin{tabular}{lcccc}
+\toprule
+\textbf{Horizon} & \textbf{Inscriptions} & \textbf{À risque} & \textbf{Réussite} & \textbf{Part à risque} \\
+\midrule
+S2 (14 jours) & 28\,128 & 12\,743 & 15\,385 & 45,3~\% \\
+S4 (28 jours) & 27\,553 & 12\,168 & 15\,385 & 44,2~\% \\
+S8 (56 jours) & 26\,532 & 11\,147 & 15\,385 & 42,0~\% \\
+\bottomrule
+\end{tabular}
+\caption{Effectifs des tables d'indicateurs}
+\end{table}
+La population diminue avec l'horizon car les étudiants désinscrits avant la date limite sont exclus. Le nombre
+d'étudiants qui réussissent reste constant (15\,385) : aucun d'eux ne s'est désinscrit. Ce sont donc les
+abandons précoces qui sortent de la table, et la part d'étudiants à risque baisse de 45 à 42~\%.
 
 \section{Règles contre la fuite d'information}
-\begin{acompleter}[{ par BOUADOU Hasnaa}]
-Expliquer et justifier les quatre règles, qui garantissent que le modèle ne voit que ce qu'un enseignant
-saurait réellement à la date de prédiction :
+Une fuite d'information se produit quand le modèle utilise une donnée qu'on ne connaîtrait pas encore au
+moment de prédire : il paraît alors excellent à l'évaluation, mais serait inutilisable en vrai. Quatre règles
+garantissent que le modèle ne voit que ce qu'un enseignant saurait réellement à la date $L$ :
 \begin{enumerate}
-  \item seules les lignes datées avant $L$ sont utilisées (clics avec \code{date} $< L$, devoirs avec
-        \code{date\_submitted} $< L$) ;
-  \item les étudiants désinscrits avant $L$ sont exclus ;
-  \item le résultat final ne sert qu'à construire l'étiquette ;
-  \item le découpage entraînement / test est temporel (2013 / 2014).
+  \item \textbf{Seules les lignes datées avant $L$ sont utilisées} : clics avec \code{date} $< L$, devoirs
+        avec \code{date\_submitted} $< L$, devoirs dus avec une date limite $< L$. Une note publiée après $L$
+        n'entre donc jamais dans \code{note\_moyenne}.
+  \item \textbf{Les étudiants désinscrits avant $L$ sont exclus} : leur désinscription est déjà connue, il n'y
+        a plus rien à prédire, et les garder donnerait des exemples trop faciles.
+  \item \textbf{Le résultat final ne sert qu'à construire l'étiquette} : \code{final\_result} n'apparaît
+        dans aucune variable.
+  \item \textbf{Le découpage entraînement / test est temporel} : on apprend sur 2013 et on évalue sur 2014,
+        comme on le ferait en pratique avec un modèle construit sur les années passées.
 \end{enumerate}
-\end{acompleter}
 
 \section{Contrôles qualité}
-\begin{acompleter}[{ par BOUADOU Hasnaa}]
-Unicité de la clé, absence de date postérieure à $L$, cohérence des effectifs entre S2, S4 et S8, valeurs
-manquantes limitées à \code{date\_registration} et \code{note\_moyenne}.
-\end{acompleter}
+\begin{table}[h]
+\centering
+\small
+\begin{tabular}{lccc}
+\toprule
+\textbf{Contrôle} & \textbf{S2} & \textbf{S4} & \textbf{S8} \\
+\midrule
+Doublons de la clé (module, session, étudiant) & 0 & 0 & 0 \\
+Inscriptions exclues (désinscrites avant $L$) & 4\,465 & 5\,040 & 6\,061 \\
+\code{date\_registration} manquante & 7 & 7 & 7 \\
+\code{note\_moyenne} manquante & 87,6~\% & 26,4~\% & 12,7~\% \\
+Étudiants sans aucun clic & 1\,751 & 940 & 609 \\
+\code{clics\_derniere\_semaine} $>$ \code{clics\_total} & 0 & 0 & 0 \\
+\code{nb\_devoirs\_rendus} $>$ \code{nb\_devoirs\_dus} & 2\,446 & 2\,469 & 3\,820 \\
+\bottomrule
+\end{tabular}
+\caption{Contrôles qualité des tables d'indicateurs}
+\end{table}
+
+La clé est unique, les seules valeurs manquantes sont \code{date\_registration} (complétée par la médiane)
+et \code{note\_moyenne} (traitée par l'indicateur \code{a\_une\_note}), et les populations sont emboîtées :
+toutes les inscriptions de S8 sont dans S4, et toutes celles de S4 dans S2.
+
+\paragraph{Un point à corriger.} Le contrôle « devoirs rendus $\leq$ devoirs dus » n'est pas respecté.
+\code{nb\_devoirs\_rendus} compte tous les rendus avant $L$, y compris les devoirs rendus \emph{en avance}
+(échéance après $L$) et les notes reportées d'une session précédente (\code{is\_banked}, 1\,812 rendus en S8).
+Ces informations sont bien connues à la date $L$ : ce n'est pas une fuite. En revanche,
+\code{nb\_devoirs\_manquants} peut être sous-estimé, car un devoir rendu en avance compense un devoir en
+retard. Une version corrigée compterait séparément les devoirs dus rendus, les devoirs rendus en avance et
+les notes reportées.
 
 % ================================================================== 5
 \chapter{Modélisation}
@@ -356,10 +532,51 @@ combinés et non linéaires que la régression logistique ne voit pas. Nous util
 maximale 10. L'importance de chaque variable mesure sa contribution aux décisions des arbres, sans en
 indiquer le sens.
 
-\begin{acompleter}[{ : réglage des hyperparamètres}]
-Réglage par validation croisée (\code{CrossValidator}) sur les seules données 2013 : nombre d'arbres,
-profondeur maximale, paramètre de régularisation. Indiquer la grille testée et les valeurs retenues.
-\end{acompleter}
+\paragraph{Réglage des hyperparamètres.} Les valeurs ont été vérifiées par validation croisée à 3 plis
+(\code{CrossValidator}, métrique AUC) sur les seules données 2013 de la table à 8 semaines (11\,434
+inscriptions), pour ne jamais toucher au jeu de test.
+
+\begin{table}[h]
+\centering
+\begin{tabular}{ccc}
+\toprule
+\code{regParam} & \code{elasticNetParam} & \textbf{AUC moyenne (écart-type)} \\
+\midrule
+0,001 & 0,5 & 0,831 (0,008) \\
+0,001 & 0,0 & 0,831 (0,008) \\
+0,01  & 0,5 & 0,828 (0,007) \\
+\textbf{0,01} & \textbf{0,0} & \textbf{0,828 (0,007)}, réglage retenu \\
+0,1   & 0,0 & 0,810 (0,004) \\
+0,1   & 0,5 & 0,755 (0,005) \\
+\bottomrule
+\end{tabular}
+\caption{Validation croisée de la régression logistique (données 2013, 8 semaines)}
+\end{table}
+La meilleure combinaison ne gagne que 0,003 d'AUC, moins que l'écart entre les plis : le réglage
+\code{regParam} = 0,01 est conservé. Une régularisation forte (0,1) dégrade nettement le modèle.
+
+\begin{table}[h]
+\centering
+\begin{tabular}{ccc}
+\toprule
+\code{numTrees} & \code{maxDepth} & \textbf{AUC moyenne (écart-type)} \\
+\midrule
+200 & 15 & 0,828 (0,005) \\
+100 & 15 & 0,827 (0,004) \\
+\textbf{200} & \textbf{10} & \textbf{0,827 (0,005)}, réglage retenu \\
+100 & 10 & 0,826 (0,005) \\
+100 & 5  & 0,807 (0,001) \\
+200 & 5  & 0,806 (0,003) \\
+\bottomrule
+\end{tabular}
+\caption{Validation croisée de la Random Forest (données 2013, 8 semaines)}
+\end{table}
+Pour la Random Forest, la profondeur compte plus que le nombre d'arbres : passer de 5 à 10 niveaux gagne
+0,02 d'AUC, passer de 10 à 15 seulement 0,001, et doubler le nombre d'arbres ne change presque rien. Le gain
+des meilleurs réglages étant inférieur à l'écart entre les plis, les deux modèles sont gardés tels quels.
+En validation sur 2013, ils sont quasi identiques (0,828 et 0,827) ; sur 2014 l'AUC est un peu plus basse
+(0,813 et 0,804), ce qui est attendu puisque le test porte sur une autre année. Les deux réglages ont pris
+environ 12 minutes en mode local.
 
 \section{Développement sur une table factice}
 \label{sec:factice}
@@ -367,8 +584,8 @@ Pour ne pas attendre les vraies tables d'indicateurs, le rôle B a écrit un gé
 (\code{src/table\_factice.py}) : 5\,000 inscriptions inventées par horizon, avec exactement les 28 colonnes
 du contrat. Les étudiants à risque y sont, par construction, moins actifs et rendent moins de devoirs.
 Cette table a permis d'écrire, de tester et de déboguer tout le code des modèles, de l'export et du tableau
-de bord. Les chiffres obtenus sur elle valident le fonctionnement du code mais \textbf{ne sont pas des
-résultats} (annexe~\ref{ann:factice}).
+de bord. Les chiffres obtenus sur elle ne servaient qu'à vérifier le code ; tous les résultats présentés
+dans ce rapport sont calculés sur les vraies données d'OULAD.
 
 \section{Notions au-delà du cours}
 Le cours présente MLlib à travers un exemple de régression linéaire avec \code{VectorAssembler}. Le projet,
@@ -443,9 +660,52 @@ de Spark et s'affiche instantanément.
 L'onglet \emph{Étudiants à risque} affiche aussi, pour chaque étudiant signalé, ses trois raisons principales,
 une action suggérée au tuteur, la semaine avant laquelle agir et une fiche détaillée.
 
-\begin{acompleter}[{ : captures d'écran}]
-Ajouter une capture de chaque onglet, obtenue avec les vraies données.
-\end{acompleter}
+Les captures suivantes ont été prises sur les vraies données (sessions 2014).
+
+\begin{figure}[p]
+\centering
+\includegraphics[width=0.95\linewidth]{onglet1_etudiants}
+\caption{Onglet « Étudiants à risque » (8 semaines, régression logistique, seuil 0,5) : liste des étudiants signalés, raisons, action suggérée et fiche d'un étudiant}
+\end{figure}
+
+\begin{figure}[p]
+\centering
+\includegraphics[width=0.95\linewidth]{onglet2_comparaison}
+\caption{Onglet « Comparaison S2, S4, S8 » : évolution des métriques avec l'horizon}
+\end{figure}
+
+\begin{figure}[p]
+\centering
+\includegraphics[width=0.9\linewidth]{onglet3_roc}
+\caption{Onglet « Courbes ROC » à 8 semaines (régression logistique : AUC 0,813 ; Random Forest : AUC 0,804)}
+\end{figure}
+
+\begin{figure}[p]
+\centering
+\includegraphics[width=0.95\linewidth]{onglet4_variables}
+\caption{Onglet « Variables » à 8 semaines : poids de la régression logistique et importance de la Random Forest}
+\end{figure}
+
+\begin{figure}[p]
+\centering
+\includegraphics[width=0.9\linewidth]{onglet5_quand}
+\caption{Onglet « Quand ? » : semaines d'abandon prédites et réelles}
+\end{figure}
+
+\begin{figure}[p]
+\centering
+\includegraphics[width=0.8\linewidth]{onglet6_equite}
+\caption{Onglet « Équité » à 8 semaines : rappel et précision par groupe}
+\end{figure}
+
+\begin{figure}[p]
+\centering
+\includegraphics[width=0.9\linewidth]{onglet7_direct}
+\caption{Onglet « En direct » : score recalculé jour après jour, ici au jour 56}
+\end{figure}
+
+\clearpage
+
 
 % ================================================================== Extensions
 \chapter{Extensions : de l'alerte à l'action}
@@ -479,7 +739,7 @@ une raison peut sembler contre-intuitive. Il faudra alors retirer l'une des deux
 \label{sec:streaming}
 Dans un vrai déploiement, les clics arrivent chaque jour. Un simulateur rejoue les 56 premiers jours des
 sessions 2014 en déposant un fichier JSON par jour dans \code{data/flux/entree/} (vrais clics si les tables
-Parquet existent, clics factices sinon) : c'est \code{src/streaming\_simulateur.py}. Le script
+Parquet existent, ce qui est le cas ici) : c'est \code{src/streaming\_simulateur.py}. Le script
 \code{src/streaming\_score.py} lit ce dossier en continu :
 \begin{enumerate}
   \item chaque nouveau fichier forme un micro-batch (\code{maxFilesPerTrigger=1}, déclenchement toutes les
@@ -573,8 +833,9 @@ Indice IMD (Random Forest)            & 25 pts & 14 pts & --- \\
 
 À 2 semaines, la régression logistique repère 76~\% des étudiants à risque des zones les plus défavorisées
 (IMD 0-10~\%), mais seulement 33~\% de ceux des zones les plus favorisées (90-100~\%) et 21~\% de ceux dont
-l'indice est inconnu. Les écarts liés au handicap (22 points à 2 semaines, 14 à 4 semaines) et au genre
-(13 points à 8 semaines) sont plus faibles. Le groupe des 55 ans et plus est petit (36 à 46 étudiants à
+l'indice est inconnu. Les écarts liés au handicap (22 points à 2 semaines, 14 à 4 semaines, 10 à 8 semaines) et au genre
+(13 points à 8 semaines) sont plus faibles. À 8 semaines, la régression logistique repère 62~\% des hommes à
+risque mais seulement 49~\% des femmes à risque, pour une précision voisine (80 et 75~\%). Le groupe des 55 ans et plus est petit (36 à 46 étudiants à
 risque) : son écart doit être lu avec prudence.
 
 \paragraph{Interprétation.} Une hypothèse, à vérifier : avec peu d'activité observée, le modèle s'appuie
@@ -748,51 +1009,5 @@ docker exec -it oulad-spark bash -c \
 \end{lstlisting}
 Le tableau de bord est accessible sur \url{http://localhost:8501}, Jupyter sur \url{http://localhost:8888}
 et la Spark UI sur \url{http://localhost:4040} pendant un traitement.
-
-\chapter{Validation du code sur la table factice}
-\label{ann:factice}
-\begin{avertissement}
-Les valeurs ci-dessous sont obtenues sur la \textbf{table factice} décrite en
-section~\ref{sec:factice}. Elles montrent seulement que le code fonctionne de bout en bout et que les
-métriques réagissent comme attendu (elles augmentent avec l'horizon). Elles ne sont pas des résultats du
-projet.
-\end{avertissement}
-
-\begin{table}[h]
-\centering
-\begin{tabular}{llcccc}
-\toprule
-\textbf{Horizon} & \textbf{Modèle} & \textbf{Rappel} & \textbf{Précision} & \textbf{F1} & \textbf{AUC} \\
-\midrule
-S2 & Régression logistique & 0,778 & 0,733 & 0,755 & 0,816 \\
-S2 & Random Forest         & 0,747 & 0,756 & 0,751 & 0,817 \\
-S4 & Régression logistique & 0,863 & 0,811 & 0,836 & 0,916 \\
-S4 & Random Forest         & 0,857 & 0,824 & 0,840 & 0,921 \\
-S8 & Régression logistique & 0,887 & 0,894 & 0,890 & 0,956 \\
-S8 & Random Forest         & 0,883 & 0,892 & 0,887 & 0,957 \\
-\bottomrule
-\end{tabular}
-\caption{Métriques sur la table factice (validation du code uniquement)}
-\end{table}
-
-\paragraph{Extensions.} Avec les mêmes données factices (et des durées de désinscription elles aussi
-inventées), la chaîne des extensions s'exécute de bout en bout :
-\begin{table}[h]
-\centering
-\begin{tabular}{lccc}
-\toprule
-\textbf{Mesure} & \textbf{S2} & \textbf{S4} & \textbf{S8} \\
-\midrule
-Survie : indice de concordance       & 0,74 & 0,72 & 0,72 \\
-Survie : erreur médiane (semaines)   & 3    & 4    & 4    \\
-Survie : alerte avant l'abandon      & 78~\% & 75~\% & 72~\% \\
-Équité : écart de rappel max.\textsuperscript{*} & 12 pts & 7 pts & 4 pts \\
-\bottomrule
-\end{tabular}
-\caption{Extensions sur la table factice (validation du code uniquement). \textsuperscript{*}Régression logistique, attribut le plus inégal (souvent l'indice IMD).}
-\end{table}
-Le flux Structured Streaming a traité les 56 jours simulés, un micro-batch par jour, en changeant de modèle aux
-jours 28 et 56. Les attributs de profil de la table factice étant tirés au hasard, indépendamment du risque,
-les écarts d'équité observés ici ne viennent que du hasard.
 
 \end{document}
