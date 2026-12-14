@@ -19,6 +19,10 @@ EXPLICATIONS = RACINE / "outputs" / "explications"
 FLUX = RACINE / "outputs" / "flux"
 SURVIE = RACINE / "outputs" / "survie"
 SURVIE_METRIQUES = RACINE / "outputs" / "survie_metriques.csv"
+DESEQUILIBRE = RACINE / "outputs" / "desequilibre.csv"
+REPARTITION = RACINE / "outputs" / "repartition_classes.csv"
+VALIDATION = RACINE / "outputs" / "validation_croisee.csv"
+ECHELLE = RACINE / "outputs" / "passage_echelle.csv"
 FIN_MODULE_SEMAINES = 39   # au-delà : pas de décrochage prévu avant la fin du module
 
 # Amélioration 1 : traduire les variables du modèle en raisons lisibles et en actions pour le tuteur
@@ -70,9 +74,15 @@ def traduire(variable, ecart):
             return (f"{libelle} : {valeur}" if ecart > 0 else f"{libelle} autre que {valeur}"), famille
     return variable, "profil"
 
-NOMS_MODELES = {"regression_logistique": "Régression logistique", "random_forest": "Random Forest"}
+NOMS_MODELES = {"regression_logistique": "Régression logistique", "arbre_decision": "Arbre de décision",
+                "random_forest": "Random Forest", "gbt": "Gradient-Boosted Trees", "svm_lineaire": "SVM linéaire"}
+LINEAIRES = ["regression_logistique", "svm_lineaire"]
+ARBRES = ["random_forest", "gbt", "arbre_decision"]
+NOMS_DESEQUILIBRE = {"aucune": "Sans correction", "ponderation": "Pondération des classes",
+                     "sous_echantillonnage": "Sous-échantillonnage"}
 NOMS_METRIQUES = {"rappel": "Rappel", "precision": "Précision", "f1": "F1", "auc": "AUC"}
-COULEURS = alt.Scale(domain=list(NOMS_MODELES.values()), range=["#2f6fb0", "#e07b39"])
+COULEURS = alt.Scale(domain=list(NOMS_MODELES.values()),
+                     range=["#2f6fb0", "#8e6bbf", "#e07b39", "#2f8f5b", "#c0392b"])
 
 st.set_page_config(page_title="Étudiants à risque", layout="wide")
 st.title("Détection précoce des étudiants à risque")
@@ -151,6 +161,10 @@ explications = charger_explications()
 survie = charger_survie()
 survie_metriques = charger_csv(SURVIE_METRIQUES)
 metriques = charger_csv(METRIQUES)
+desequilibre = charger_csv(DESEQUILIBRE)
+repartition = charger_csv(REPARTITION)
+validation = charger_csv(VALIDATION)
+echelle = charger_csv(ECHELLE)
 variables = charger_csv(VARIABLES)
 
 if preds.empty:
@@ -158,7 +172,7 @@ if preds.empty:
     st.stop()
 
 horizons = sorted(preds.horizon_semaines.unique())
-onglets = st.tabs(["Étudiants à risque", "Comparaison S2, S4, S8", "Courbes ROC", "Variables", "Quand ?", "Équité", "En direct"])
+onglets = st.tabs(["Étudiants à risque", "Comparaison S2, S4, S8", "Les 5 modèles", "Temps d'exécution", "Courbes ROC", "Variables", "Quand ?", "Équité", "En direct"])
 
 # ---------------------------------------------------------------- 1. Liste des étudiants
 with onglets[0]:
@@ -243,11 +257,136 @@ with onglets[1]:
             .properties(width=220, height=220)
             .facet(column=alt.Column("metrique:N", title=None, sort=list(NOMS_METRIQUES.values()))))
         st.altair_chart(graphique)
-        tableau = metriques.drop(columns="modele").set_index(["horizon_semaines", "nom_modele"])
+        tableau = metriques.set_index(["horizon_semaines", "nom_modele"])[list(NOMS_METRIQUES)]
         st.dataframe(tableau.style.format("{:.3f}"), use_container_width=True)
 
-# ---------------------------------------------------------------- 3. Courbes ROC
+# ---------------------------------------------------------------- 2 bis. Les 5 modèles
 with onglets[2]:
+    if metriques.empty:
+        st.info("outputs/metriques.csv est absent.")
+    else:
+        st.markdown("Cinq algorithmes de Spark MLlib, entraînés sur 2013 et testés sur 2014 avec les mêmes variables : "
+                    "la **régression logistique** (référence), l'**arbre de décision** (règles), le **Random Forest** "
+                    "et les **Gradient-Boosted Trees** (ensembles d'arbres) et le **SVM linéaire** (marge maximale). "
+                    "Les deux modèles linéaires reçoivent des variables normalisées (StandardScaler).")
+        h5 = st.radio("Horizon", horizons, horizontal=True, format_func=lambda h: f"S{h}", key="horizon_5")
+        m5 = metriques[metriques.horizon_semaines == h5]
+        long = m5.melt(id_vars=["nom_modele"], value_vars=list(NOMS_METRIQUES), var_name="metrique", value_name="valeur")
+        long["metrique"] = long["metrique"].map(NOMS_METRIQUES)
+        st.altair_chart(alt.Chart(long).mark_bar().encode(
+            x=alt.X("nom_modele:N", title=None, sort=list(NOMS_MODELES.values()), axis=alt.Axis(labels=False)),
+            y=alt.Y("valeur:Q", title=None, scale=alt.Scale(domain=[0, 1])),
+            color=alt.Color("nom_modele:N", title="Modèle", scale=COULEURS),
+            tooltip=["nom_modele", "metrique", alt.Tooltip("valeur:Q", format=".3f")])
+            .properties(width=170, height=230)
+            .facet(column=alt.Column("metrique:N", title=None, sort=list(NOMS_METRIQUES.values()))))
+        meilleur = m5.loc[m5.auc.idxmax()]
+        st.caption(f"Meilleure AUC à S{h5} : {meilleur.nom_modele} ({meilleur.auc:.3f}). "
+                   "L'AUC du SVM est calculée sur sa marge : le SVM ne donne pas de probabilité.")
+        st.dataframe(m5.set_index("nom_modele")[list(NOMS_METRIQUES)].rename(columns=NOMS_METRIQUES)
+                     .rename_axis(None).style.format("{:.3f}")
+                     .highlight_max(color="#d5ecd9"), use_container_width=True)
+
+        st.subheader("Déséquilibre des classes")
+        if desequilibre.empty:
+            st.info("Lancez `spark-submit --driver-memory 4g src/desequilibre.py` pour comparer les corrections du déséquilibre.")
+        else:
+            if not repartition.empty:
+                r = repartition[(repartition.horizon_semaines == h5)].set_index("jeu")
+                k1, k2 = st.columns(2)
+                for k, jeu, titre in [(k1, "entrainement", "À risque, entraînement 2013"), (k2, "test", "À risque, test 2014")]:
+                    if jeu in r.index:
+                        k.metric(titre, f"{r.loc[jeu, 'part_a_risque']:.1%}", help=f"{int(r.loc[jeu, 'effectif'])} étudiants")
+            st.markdown("La correction n'est appliquée qu'à l'entraînement : le test garde la vraie proportion d'étudiants à risque. "
+                        "On regarde surtout le **rappel** (étudiants à risque repérés) et le **F1**.")
+            d5 = desequilibre[desequilibre.horizon_semaines == h5].copy()
+            d5["correction"] = d5.desequilibre.map(NOMS_DESEQUILIBRE)
+            long = d5.melt(id_vars=["nom_modele", "correction"], value_vars=["rappel", "precision", "f1", "auc"],
+                           var_name="metrique", value_name="valeur")
+            long["metrique"] = long["metrique"].map(NOMS_METRIQUES)
+            st.altair_chart(alt.Chart(long).mark_bar().encode(
+                x=alt.X("correction:N", title=None, sort=list(NOMS_DESEQUILIBRE.values()), axis=alt.Axis(labels=False)),
+                y=alt.Y("valeur:Q", title=None, scale=alt.Scale(domain=[0, 1])),
+                color=alt.Color("correction:N", title="Correction", sort=list(NOMS_DESEQUILIBRE.values()),
+                                scale=alt.Scale(range=["#9aa5b1", "#2f6fb0", "#e07b39"])),
+                tooltip=["nom_modele", "correction", "metrique", alt.Tooltip("valeur:Q", format=".3f")])
+                .properties(width=110, height=160)
+                .facet(column=alt.Column("metrique:N", title=None, sort=list(NOMS_METRIQUES.values())),
+                       row=alt.Row("nom_modele:N", title=None, sort=list(NOMS_MODELES.values()))))
+
+        st.subheader("Optimisation des hyperparamètres (CrossValidator)")
+        if validation.empty:
+            st.info("Lancez `spark-submit --driver-memory 4g src/validation_croisee.py` pour régler les meilleurs modèles.")
+        else:
+            st.markdown("Chaque combinaison de la grille est évaluée par validation croisée à 3 plis sur 2013 ; "
+                        "la meilleure est réentraînée puis évaluée une seule fois sur 2014.")
+            v = validation.rename(columns={
+                "horizon_semaines": "Horizon", "nom_modele": "Modèle", "combinaisons": "Combinaisons",
+                "meilleurs_parametres": "Meilleurs paramètres", "auc_validation_croisee": "AUC (validation croisée)",
+                "auc_avant": "AUC 2014 avant", "auc_apres": "AUC 2014 après",
+                "f1_avant": "F1 avant", "f1_apres": "F1 après", "temps_validation_croisee_s": "Temps (s)"})
+            colonnes = ["Horizon", "Modèle", "Combinaisons", "Meilleurs paramètres", "AUC (validation croisée)",
+                        "AUC 2014 avant", "AUC 2014 après", "F1 avant", "F1 après", "Temps (s)"]
+            st.dataframe(v[colonnes].style.format(precision=3), use_container_width=True, hide_index=True)
+
+# ---------------------------------------------------------------- 2 ter. Temps d'exécution
+with onglets[3]:
+    if metriques.empty or "temps_entrainement_s" not in metriques.columns:
+        st.info("Relancez `spark-submit --driver-memory 4g src/entrainer_et_exporter.py` pour mesurer les temps.")
+    else:
+        st.markdown("Temps mesurés par Spark en local, une fois les données en cache : **entraînement** (fit sur 2013) "
+                    "et **prédiction** (transform sur 2014).")
+        temps = metriques.melt(id_vars=["horizon_semaines", "nom_modele"],
+                               value_vars=["temps_entrainement_s", "temps_prediction_s"], var_name="etape", value_name="secondes")
+        temps["etape"] = temps.etape.map({"temps_entrainement_s": "Entraînement", "temps_prediction_s": "Prédiction"})
+        st.altair_chart(alt.Chart(temps).mark_bar().encode(
+            x=alt.X("secondes:Q", title="Secondes"),
+            y=alt.Y("nom_modele:N", title=None, sort=list(NOMS_MODELES.values())),
+            color=alt.Color("nom_modele:N", title="Modèle", scale=COULEURS, legend=None),
+            tooltip=["nom_modele", "etape", alt.Tooltip("secondes:Q", format=".2f")])
+            .properties(width=320, height=170)
+            .facet(row=alt.Row("horizon_semaines:O", title="Horizon (semaines)"), column=alt.Column("etape:N", title=None))
+            .resolve_scale(x="independent"))
+
+        st.subheader("Passage à l'échelle")
+        if echelle.empty:
+            st.info("Lancez `spark-submit --driver-memory 4g src/passage_echelle.py` pour faire varier la taille des données "
+                    "et le nombre de cœurs.")
+        else:
+            st.markdown(f"Horizon S{int(echelle.horizon_semaines.iloc[0])} : on entraîne sur 25 %, 50 % puis 100 % des "
+                        "données de 2013, avec 1, 2 puis 4 cœurs. L'**accélération** est le temps avec 1 cœur divisé "
+                        "par le temps avec n cœurs (2 = deux fois plus rapide).")
+            echelle["coeurs_txt"] = echelle.coeurs.astype(str) + " cœur(s)"
+            echelle["taille"] = (echelle.fraction * 100).round().astype(int).astype(str) + " %"
+            g, d = st.columns(2)
+            g.altair_chart(alt.Chart(echelle).mark_line(point=True).encode(
+                x=alt.X("n_train:Q", title="Étudiants dans l'entraînement"),
+                y=alt.Y("temps_entrainement_s:Q", title="Temps d'entraînement (s)"),
+                color=alt.Color("coeurs_txt:N", title="Cœurs"),
+                tooltip=["nom_modele", "coeurs", "taille", alt.Tooltip("temps_entrainement_s:Q", format=".2f")])
+                .properties(width=200, height=180)
+                .facet(facet=alt.Facet("nom_modele:N", title=None, sort=list(NOMS_MODELES.values())), columns=2))
+            pleine = echelle[echelle.fraction == echelle.fraction.max()]
+            ideal = pd.DataFrame({"coeurs": sorted(echelle.coeurs.unique())})
+            ideal["acceleration"] = ideal.coeurs / ideal.coeurs.min()
+            d.altair_chart((alt.Chart(ideal).mark_line(strokeDash=[4, 4], color="gray").encode(
+                x=alt.X("coeurs:O", title="Nombre de cœurs"), y="acceleration:Q")
+                + alt.Chart(pleine).mark_line(point=True).encode(
+                x="coeurs:O", y=alt.Y("acceleration:Q", title="Accélération (100 % des données)"),
+                color=alt.Color("nom_modele:N", title="Modèle", scale=COULEURS),
+                tooltip=["nom_modele", "coeurs", alt.Tooltip("acceleration:Q", format=".2f")]))
+                .properties(height=380), use_container_width=True)
+            d.caption("Pointillés : accélération idéale (n cœurs = n fois plus rapide). Sur un petit jeu de données, "
+                      "le coût de coordination de Spark limite le gain.")
+            st.dataframe(echelle[["nom_modele", "coeurs", "taille", "n_train", "temps_entrainement_s",
+                                  "temps_prediction_s", "acceleration"]]
+                         .rename(columns={"nom_modele": "Modèle", "coeurs": "Cœurs", "taille": "Données",
+                                          "n_train": "Étudiants", "temps_entrainement_s": "Entraînement (s)",
+                                          "temps_prediction_s": "Prédiction (s)", "acceleration": "Accélération"})
+                         .style.format(precision=2), use_container_width=True, hide_index=True)
+
+# ---------------------------------------------------------------- 3. Courbes ROC
+with onglets[4]:
     st.markdown("La courbe ROC montre, pour chaque seuil, la part des étudiants à risque repérés (axe vertical) "
                 "contre la part des étudiants qui réussissent signalés à tort (axe horizontal). "
                 "Plus la courbe monte vite vers le coin en haut à gauche, meilleur est le modèle ; l'AUC est l'aire sous la courbe.")
@@ -270,7 +409,7 @@ with onglets[2]:
     st.caption("La diagonale en pointillés correspond à un tirage au hasard (AUC = 0,5).")
 
 # ---------------------------------------------------------------- 4. Variables
-with onglets[3]:
+with onglets[5]:
     if variables.empty:
         st.info("outputs/variables.csv est absent. Relancez `spark-submit --driver-memory 4g src/entrainer_et_exporter.py`.")
     else:
@@ -278,10 +417,12 @@ with onglets[3]:
         n = st.slider("Nombre de variables affichées", 5, 30, 15)
         g, d = st.columns(2)
 
-        poids = variables[(variables.horizon_semaines == horizon_var) & (variables.mesure == "poids")].copy()
+        lineaire = g.selectbox("Modèle linéaire", LINEAIRES, format_func=NOMS_MODELES.get)
+        arbre = d.selectbox("Modèle à arbres", ARBRES, format_func=NOMS_MODELES.get)
+        poids = variables[(variables.horizon_semaines == horizon_var) & (variables.modele == lineaire)].copy()
         poids["sens"] = np.where(poids.valeur > 0, "augmente le risque", "diminue le risque")
         poids = poids.reindex(poids.valeur.abs().sort_values(ascending=False).index).head(n)
-        g.subheader("Régression logistique : poids")
+        g.subheader(f"{NOMS_MODELES[lineaire]} : poids")
         g.caption("Variables mises à la même échelle : on peut comparer les poids entre eux.")
         g.altair_chart(alt.Chart(poids).mark_bar().encode(
             x=alt.X("valeur:Q", title="Poids"),
@@ -291,9 +432,9 @@ with onglets[3]:
                                             range=["#c0392b", "#2f8f5b"])),
             tooltip=["variable", alt.Tooltip("valeur:Q", format="+.3f")]), use_container_width=True)
 
-        imp = variables[(variables.horizon_semaines == horizon_var) & (variables.mesure == "importance")]
+        imp = variables[(variables.horizon_semaines == horizon_var) & (variables.modele == arbre)]
         imp = imp.sort_values("valeur", ascending=False).head(n)
-        d.subheader("Random Forest : importance")
+        d.subheader(f"{NOMS_MODELES[arbre]} : importance")
         d.caption("Part de l'aide apportée par chaque variable (total = 1), sans indiquer le sens.")
         d.altair_chart(alt.Chart(imp).mark_bar(color="#e07b39").encode(
             x=alt.X("valeur:Q", title="Importance"),
@@ -302,7 +443,7 @@ with onglets[3]:
 
 
 # ---------------------------------------------------------------- 5. Semaine de décrochage (amélioration 3)
-with onglets[4]:
+with onglets[6]:
     if survie.empty:
         st.info("Lancez `spark-submit --driver-memory 4g src/survie.py` dans le conteneur pour estimer "
                 "la semaine de décrochage.")
@@ -345,7 +486,7 @@ with onglets[4]:
 
 # ---------------------------------------------------------------- 6. Équité (amélioration 4)
 ATTRIBUTS = {"gender": "Genre", "age_band": "Tranche d'âge", "disability": "Handicap", "imd_band": "Indice IMD"}
-with onglets[5]:
+with onglets[7]:
     if not set(ATTRIBUTS) <= set(preds.columns):
         st.info("Relancez `entrainer_et_exporter.py` : les prédictions doivent contenir les colonnes de profil.")
     else:
@@ -458,5 +599,5 @@ def vue_en_direct():
             use_container_width=True)
 
 
-with onglets[6]:
+with onglets[8]:
     vue_en_direct()

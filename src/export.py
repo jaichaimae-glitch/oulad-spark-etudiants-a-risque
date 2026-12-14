@@ -14,9 +14,18 @@ VARIABLES_PATH = "outputs/variables.csv"
 EXPLICATIONS_DIR = "outputs/explications"
 
 
+def score_de_risque(pred):
+    """Probabilité d'être à risque. Le SVM linéaire ne donne pas de probabilité mais une marge
+    (rawPrediction) : on la ramène entre 0 et 1 par une sigmoïde. L'ordre des étudiants (donc la
+    courbe ROC) ne change pas, mais ce score n'est pas une vraie probabilité calibrée."""
+    if "probability" in pred.columns:
+        return vector_to_array("probability")[1]
+    return 1 / (1 + F.exp(-vector_to_array("rawPrediction")[1]))
+
+
 def exporter_predictions(pred, semaines, algo):
     sortie = (pred
-              .withColumn("probabilite_risque", vector_to_array("probability")[1])
+              .withColumn("probabilite_risque", score_de_risque(pred))
               .select(F.lit(semaines).alias("horizon_semaines"), F.lit(algo).alias("modele"),
                       "code_module", "code_presentation", "id_student",
                       "probabilite_risque", F.col("prediction").cast("int").alias("prediction"),
@@ -27,12 +36,20 @@ def exporter_predictions(pred, semaines, algo):
      .csv(f"{PREDICTIONS_DIR}/S{semaines}_{algo}"))
 
 
-def exporter_metriques(lignes):
-    os.makedirs(os.path.dirname(METRICS_PATH), exist_ok=True)
-    with open(METRICS_PATH, "w", newline="", encoding="utf-8") as f:
-        w = csv.DictWriter(f, fieldnames=["horizon_semaines", "modele", "rappel", "precision", "f1", "auc"])
+def ecrire_csv(chemin, lignes):
+    """Écrit une liste de dictionnaires dans un CSV (colonnes dans l'ordre du premier dictionnaire)."""
+    os.makedirs(os.path.dirname(chemin), exist_ok=True)
+    with open(chemin, "w", newline="", encoding="utf-8") as f:
+        w = csv.DictWriter(f, fieldnames=list(lignes[0]))
         w.writeheader()
         w.writerows(lignes)
+
+
+def exporter_metriques(lignes):
+    """Une ligne par horizon et par modèle : rappel, précision, F1, AUC et temps d'exécution."""
+    colonnes = ["horizon_semaines", "modele", "rappel", "precision", "f1", "auc",
+                "temps_entrainement_s", "temps_prediction_s", "n_train", "n_test"]
+    ecrire_csv(METRICS_PATH, [{c: l.get(c) for c in colonnes} for l in lignes])
 
 
 def noms_des_variables(pred, colonne="features_brutes"):
@@ -45,9 +62,9 @@ def noms_des_variables(pred, colonne="features_brutes"):
 
 
 def exporter_variables(modele, pred, semaines, algo):
-    """Poids (régression logistique) ou importance (Random Forest) de chaque variable."""
+    """Poids (modèles linéaires) ou importance (modèles à arbres) de chaque variable."""
     final = modele.stages[-1]
-    if algo == "regression_logistique":
+    if hasattr(final, "coefficients"):
         valeurs, mesure = final.coefficients.toArray(), "poids"
     else:
         valeurs, mesure = final.featureImportances.toArray(), "importance"

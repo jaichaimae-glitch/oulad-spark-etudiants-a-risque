@@ -45,6 +45,14 @@ Avec les données factices (rôle B, avant les vraies tables d'indicateurs) :
 docker exec -it oulad-spark bash -c "cd work && spark-submit --driver-memory 4g src/table_factice.py && spark-submit --driver-memory 4g src/entrainer_et_exporter.py"
 ```
 
+Expériences de comparaison des modèles (après `entrainer_et_exporter.py`, résultats dans les onglets « Les 5 modèles » et « Temps d'exécution ») :
+
+```bash
+docker exec -it oulad-spark bash -c "cd work && spark-submit --driver-memory 4g src/desequilibre.py"        # déséquilibre des classes
+docker exec -it oulad-spark bash -c "cd work && spark-submit --driver-memory 4g src/validation_croisee.py"  # CrossValidator
+docker exec -it oulad-spark bash -c "cd work && spark-submit --driver-memory 4g src/passage_echelle.py"     # 1/2/4 cœurs, 25/50/100 %
+```
+
 ## Structure
 
 | Dossier | Contenu |

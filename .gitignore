@@ -21,3 +21,7 @@ outputs/flux/
 outputs/survie/
 outputs/survie_metriques.csv
 outputs/equite.csv
+outputs/desequilibre.csv
+outputs/repartition_classes.csv
+outputs/validation_croisee.csv
+outputs/passage_echelle.csv

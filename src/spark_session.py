@@ -2,10 +2,11 @@
 from pyspark.sql import SparkSession
 
 
-def get_spark(app_name="oulad-etudiants-a-risque"):
+def get_spark(app_name="oulad-etudiants-a-risque", master="local[*]"):
+    """master : local[*] = tous les cœurs ; local[2] = 2 cœurs (utilisé pour le passage à l'échelle)."""
     spark = (SparkSession.builder
              .appName(app_name)
-             .master("local[*]")
+             .master(master)
              # Sans effet avec spark-submit (le driver est déjà lancé) : utiliser spark-submit --driver-memory 4g
              .config("spark.driver.memory", "4g")
              .config("spark.sql.shuffle.partitions", "16")

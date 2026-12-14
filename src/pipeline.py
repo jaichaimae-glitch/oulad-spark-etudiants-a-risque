@@ -6,7 +6,7 @@ from config import FEATURES_DIR, HORIZONS
 from export import exporter_metriques, exporter_predictions
 from indicateurs import construire_indicateurs, enregistrer_vues
 from ingestion import lire_tout
-from modeles import entrainer_et_evaluer
+from modeles import ALGOS, entrainer_et_evaluer
 from nettoyage import ecrire_parquet, nettoyer
 from spark_session import get_spark
 
@@ -25,7 +25,7 @@ def main():
     print("3. Modèles et évaluation")
     metriques = []
     for semaines in HORIZONS:
-        for algo in ["regression_logistique", "random_forest"]:
+        for algo in ALGOS:
             _, pred, m = entrainer_et_evaluer(spark, semaines, algo)
             exporter_predictions(pred, semaines, algo)
             metriques.append({"horizon_semaines": semaines, "modele": algo, **m})
