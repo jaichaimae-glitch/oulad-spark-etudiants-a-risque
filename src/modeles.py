@@ -109,6 +109,14 @@ def reequilibrer(train, methode):
     raise ValueError(f"Méthode inconnue : {methode}")
 
 
+def evaluateur_auc(colonnes=("probability",)):
+    """AUC calculée sur la probabilité quand le modèle en donne une. Pour un arbre de décision,
+    rawPrediction contient le nombre d'étudiants de chaque classe dans la feuille, pas un score :
+    l'AUC calculée dessus serait fausse. Le SVM linéaire n'a pas de probabilité : on prend sa marge."""
+    score = "probability" if "probability" in colonnes else "rawPrediction"
+    return BinaryClassificationEvaluator(labelCol="label", rawPredictionCol=score, metricName="areaUnderROC")
+
+
 def evaluer(pred):
     """Rappel, précision et F1 de la classe à risque, et AUC."""
     # Une seule action (first) calcule les trois compteurs en un passage sur les données
@@ -120,9 +128,7 @@ def evaluer(pred):
     precision = m.vp / (m.vp + m.fp) if (m.vp + m.fp) else 0.0
     rappel = m.vp / (m.vp + m.fn) if (m.vp + m.fn) else 0.0
     f1 = 2 * precision * rappel / (precision + rappel) if (precision + rappel) else 0.0
-    # rawPrediction existe pour les cinq algorithmes (le SVM linéaire n'a pas de colonne probability)
-    auc = BinaryClassificationEvaluator(labelCol="label", rawPredictionCol="rawPrediction",
-                                        metricName="areaUnderROC").evaluate(pred)
+    auc = evaluateur_auc(pred.columns).evaluate(pred)
     return {"rappel": rappel, "precision": precision, "f1": f1, "auc": auc}
 
 

@@ -13,12 +13,11 @@ Usage (dans le conteneur) : spark-submit --driver-memory 4g src/validation_crois
 import argparse
 import json
 
-from pyspark.ml.evaluation import BinaryClassificationEvaluator
 from pyspark.ml.tuning import CrossValidator, ParamGridBuilder
 
 from config import HORIZONS, SEED
 from export import ecrire_csv
-from modeles import ALGOS, entrainer_et_evaluer, pipeline
+from modeles import ALGOS, entrainer_et_evaluer, evaluateur_auc, pipeline
 from spark_session import get_spark
 
 SORTIE = "outputs/validation_croisee.csv"
@@ -59,7 +58,7 @@ def main():
             pipe = pipeline(algo)
             clf = pipe.getStages()[-1]
             cv = CrossValidator(estimator=pipe, estimatorParamMaps=grille(algo, clf),
-                                evaluator=BinaryClassificationEvaluator(labelCol="label", metricName="areaUnderROC"),
+                                evaluator=evaluateur_auc(() if algo == "svm_lineaire" else ("probability",)),
                                 numFolds=PLIS, parallelism=2, seed=SEED)
             modele_cv, pred, apres = entrainer_et_evaluer(spark, semaines, algo, estimateur=cv)
             pred.unpersist()
