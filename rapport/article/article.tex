@@ -1,0 +1,579 @@
+\documentclass[10pt,a4paper,twocolumn]{article}
+
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage[french]{babel}
+\usepackage{lmodern}
+\usepackage[margin=1.9cm,columnsep=0.7cm]{geometry}
+\usepackage{amsmath}
+\usepackage{booktabs}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,fit,backgrounds}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.17}
+\usepackage{caption}
+\usepackage{graphicx}
+\usepackage{multirow}
+\usepackage[hidelinks,pdfauthor={JAI Chaimae, BOUADOU Hasnaa},pdftitle={Détection précoce des étudiants à risque avec Apache Spark MLlib},pdfcreator={LaTeX}]{hyperref}
+
+\definecolor{bleu}{HTML}{2F6FB0}
+\definecolor{violet}{HTML}{8E6BBF}
+\definecolor{orangeS}{HTML}{E07B39}
+\definecolor{vert}{HTML}{2F8F5B}
+\definecolor{rouge}{HTML}{C0392B}
+\definecolor{gris}{HTML}{9AA5B1}
+
+\captionsetup{font=small,labelfont=bf}
+\newcommand{\code}[1]{\texttt{#1}}
+\pgfplotsset{every axis/.append style={/pgf/number format/use comma,font=\footnotesize}}
+
+\title{\bfseries Détection précoce des étudiants à risque avec Apache Spark~MLlib :\\
+comparaison de cinq algorithmes face au déséquilibre des classes}
+\author{JAI Chaimae \and BOUADOU Hasnaa\\[0.3em]
+\small Master IT, module Big Data --- Encadrant : M.~el Hazazi Mohammed}
+\date{Décembre 2026}
+
+\begin{document}
+
+\twocolumn[
+\begin{@twocolumnfalse}
+\maketitle
+\begin{abstract}
+\noindent Dans l'enseignement à distance, l'échec et l'abandon ne sont généralement constatés qu'à la fin
+d'un module, trop tard pour aider l'étudiant. Nous étudions comment les détecter dès les premières semaines
+à partir des traces d'activité, en combinant le traitement distribué d'Apache Spark et cinq algorithmes de
+classification de Spark MLlib : régression logistique, arbre de décision, Random Forest, Gradient-Boosted
+Trees et SVM linéaire. Sur le jeu de données public OULAD (32\,593 inscriptions, plus de 10 millions de
+clics), un pipeline PySpark calcule des indicateurs sans fuite d'information à 2, 4 et 8 semaines ; les
+modèles sont entraînés sur 2013 et évalués sur 2014. La qualité croît avec l'horizon : l'AUC passe de 0,72 à
+2 semaines à 0,81 à 8 semaines, où la régression logistique est la meilleure (AUC 0,813) et le Random Forest
+a le meilleur F1 (0,664). Les modèles linéaires et les ensembles d'arbres obtiennent des résultats très
+proches, tandis que l'arbre seul est nettement en retrait. Bien que le déséquilibre soit modéré (42 à 46~\%
+d'étudiants à risque), la pondération des classes et le sous-échantillonnage augmentent le rappel de 7 à
+11 points à 8 semaines, au prix d'une précision plus faible. L'optimisation par validation croisée n'améliore
+nettement que les Gradient-Boosted Trees. Enfin, sur ce volume, passer de 1 à 4 cœurs n'accélère
+l'entraînement que d'un facteur 1,2 au mieux (Random Forest) : le coût de coordination de Spark domine.
+\end{abstract}
+\noindent\textbf{Mots-clés :} Apache Spark, MLlib, learning analytics, étudiants à risque, OULAD,
+déséquilibre des classes, passage à l'échelle.
+\vspace{1.2em}
+\end{@twocolumnfalse}
+]
+
+% =====================================================================
+\section{Introduction}
+
+Les universités à distance accueillent un grand nombre d'étudiants, dont une part importante échoue ou
+abandonne en cours de module. Dans le jeu de données de l'Open University utilisé ici, plus de la moitié des
+inscriptions (52,8~\%) se terminent par un échec ou un abandon. Ces situations sont le plus souvent constatées
+au moment des résultats, quand il n'est plus possible d'intervenir. Pourtant, l'activité sur la plateforme
+d'apprentissage laisse des traces dès le début du module : connexions, ressources consultées, devoirs rendus
+ou non. Ces traces représentent un volume important (plus de 10 millions de lignes de clics), qui justifie
+l'usage d'outils de traitement distribué.
+
+Le problème est double. Il faut d'abord \emph{traiter un volume important} de traces brutes et les
+transformer en indicateurs par étudiant, sans utiliser d'information postérieure à la date de prédiction.
+Il faut ensuite \emph{détecter les étudiants à risque avec une bonne précision et un bon rappel}, alors que
+les deux classes ne sont pas de même taille et que le signal est faible au début du module.
+
+\paragraph{Question de recherche.} \emph{Comment détecter tôt les étudiants à risque avec Spark MLlib malgré
+le déséquilibre des classes ?} Nous la déclinons en quatre questions :
+\begin{enumerate}
+  \item[Q1.] Quel algorithme de MLlib donne la meilleure détection, et à quel horizon (2, 4 ou 8 semaines) ?
+  \item[Q2.] Le traitement du déséquilibre des classes améliore-t-il le rappel et le F1 ?
+  \item[Q3.] L'optimisation des hyperparamètres par validation croisée apporte-t-elle un gain ?
+  \item[Q4.] Quel est le coût en temps de chaque modèle, et comment évolue-t-il avec la taille des données et
+             le nombre de cœurs ?
+\end{enumerate}
+
+\paragraph{Contributions.} (1) Une architecture PySpark reproductible, de l'ingestion des CSV jusqu'à un
+tableau de bord, qui garantit l'absence de fuite d'information. (2) Une comparaison expérimentale de cinq
+algorithmes de MLlib à trois horizons, avec un découpage temporel entraînement / test. (3) Une étude de
+l'effet du déséquilibre des classes et de l'optimisation des hyperparamètres. (4) Une analyse des temps
+d'exécution et du passage à l'échelle en mode local.
+
+La section~\ref{sec:etat} présente les travaux connexes, la section~\ref{sec:methodo} la méthodologie et
+l'architecture, la section~\ref{sec:resultats} les expériences et les résultats, et la
+section~\ref{sec:conclusion} conclut.
+
+% =====================================================================
+\section{État de l'art et travaux connexes}
+\label{sec:etat}
+
+\paragraph{Prédiction des étudiants à risque.} La prédiction précoce de l'échec est un sujet central de
+l'\emph{educational data mining} et des \emph{learning analytics}~\cite{baker2014}. À l'Open University,
+Wolff et al.~\cite{wolff2013} ont montré que le comportement de clics dans l'environnement numérique
+d'apprentissage (VLE) permet de repérer les étudiants à risque, en particulier lorsqu'il est combiné aux
+résultats des premiers devoirs. Le jeu de données OULAD, publié ensuite par Kuzilek et
+al.~\cite{kuzilek2017}, est devenu une référence pour ce problème. Hlosta et al.~\cite{hlosta2017} proposent
+d'apprendre sur la session en cours plutôt que sur les années passées, pour les modules sans historique.
+D'autres travaux utilisent des réseaux de neurones profonds sur les clics d'OULAD, comme les réseaux LSTM
+d'Aljohani et al.~\cite{aljohani2019} ou le réseau dense de Waheed et al.~\cite{waheed2020}. Marbouti et
+al.~\cite{marbouti2016} comparent plusieurs classifieurs pour la détection précoce dans un cours présentiel
+et soulignent l'importance du choix du moment de la prédiction. Ces travaux portent surtout sur la qualité
+prédictive ; ils s'exécutent en général sur une seule machine et ne mesurent ni le coût de calcul ni le
+passage à l'échelle.
+
+\paragraph{Apprentissage distribué avec Spark.} Apache Spark~\cite{zaharia2012,zaharia2016} traite les
+données en mémoire sous forme de collections distribuées et fournit, avec MLlib~\cite{meng2016}, des
+algorithmes d'apprentissage parallélisés et une API de pipelines (transformations, estimateurs, validation
+croisée). Les algorithmes comparés ici sont classiques : la régression logistique, les arbres de
+décision~\cite{breiman1984}, les forêts aléatoires~\cite{breiman2001}, le gradient boosting~\cite{friedman2001}
+et les machines à vecteurs de support~\cite{cortes1995}. Dans MLlib, les arbres d'une forêt sont construits en
+parallèle, alors que les itérations du boosting sont séquentielles, ce qui laisse prévoir des comportements
+différents face au nombre de cœurs. Le gain attendu d'un parallélisme accru est par ailleurs borné par la part
+non parallélisable du traitement (loi d'Amdahl~\cite{amdahl1967}).
+
+\paragraph{Déséquilibre des classes.} Lorsqu'une classe est moins représentée, les classifieurs optimisés
+pour l'exactitude globale tendent à la négliger~\cite{he2009}. Les remèdes usuels agissent sur les données
+(sous-échantillonnage de la classe majoritaire, sur-échantillonnage ou génération d'exemples synthétiques
+comme SMOTE~\cite{chawla2002}) ou sur l'algorithme (pondération des erreurs selon la classe). Ils sont
+surtout étudiés pour des déséquilibres forts, comme la fraude ; leur intérêt pour un déséquilibre modéré,
+comme celui d'OULAD après exclusion des abandons précoces, est moins documenté.
+
+\paragraph{Positionnement.} Nous reprenons le problème de la détection précoce sur OULAD, mais du point de vue
+d'un système distribué : un pipeline Spark complet, une comparaison systématique des algorithmes de MLlib
+avec un découpage temporel strict, et une mesure conjointe de la qualité prédictive, de l'effet du
+déséquilibre et du coût d'exécution.
+
+% =====================================================================
+\section{Méthodologie et architecture Spark}
+\label{sec:methodo}
+
+\subsection{Données}
+OULAD~\cite{kuzilek2017} décrit 32\,593 inscriptions de 28\,785 étudiants à 7 modules, sur quatre sessions
+(2013B, 2013J, 2014B, 2014J). Il comprend le profil des étudiants, leurs inscriptions et désinscriptions, les
+devoirs et leurs notes, et plus de 10 millions de lignes de clics journaliers par ressource. Toutes les dates
+sont exprimées en jours depuis le début du module. La classe \og à risque \fg{} ($y=1$) regroupe les
+résultats \emph{Fail} et \emph{Withdrawn}, la classe \og réussite \fg{} ($y=0$) les résultats \emph{Pass} et
+\emph{Distinction}.
+
+\subsection{Architecture du pipeline}
+Le pipeline (figure~\ref{fig:archi}) s'exécute dans Spark~3.5 en mode local, dans un conteneur Docker. Les CSV
+sont lus avec des schémas explicites, nettoyés puis stockés en Parquet, format colonnaire compressé. Les
+indicateurs sont calculés par une requête Spark SQL paramétrée par la date limite $L$ (14, 28 ou 56 jours).
+Les modèles sont des pipelines MLlib ; les prédictions et les métriques sont exportées en CSV et lues par un
+tableau de bord Streamlit.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[node distance=0.28cm,
+  etape/.style={draw=bleu,rounded corners,fill=white,text width=6.6cm,minimum height=0.62cm,align=center,font=\scriptsize},
+  fleche/.style={-{Stealth[length=1.8mm]},thick,color=gray}]
+\node[etape] (csv) {\textbf{CSV OULAD} : 7 fichiers, $>$10 M lignes de clics};
+\node[etape,below=0.55cm of csv] (ing) {\textbf{Ingestion PySpark} (schémas explicites)};
+\node[etape,below=of ing] (pq) {\textbf{Nettoyage et stockage Parquet}};
+\node[etape,below=of pq] (ind) {\textbf{Indicateurs S2, S4, S8} (Spark SQL, données coupées à $L$)};
+\node[etape,below=of ind] (prep) {\textbf{Préparation MLlib} : StringIndexer, OneHotEncoder, Imputer,\\ VectorAssembler, StandardScaler (modèles linéaires)};
+\node[etape,below=of prep] (ml) {\textbf{5 classifieurs MLlib} $\times$ 3 horizons\\ rééquilibrage, CrossValidator, chronométrage};
+\node[etape,below=of ml] (exp) {\textbf{Export CSV} : prédictions, métriques, temps};
+\begin{scope}[on background layer]
+\node[draw=gray,dashed,rounded corners,fill=gray!6,inner xsep=0.18cm,inner ysep=0.2cm,fit=(ing)(exp)] (docker) {};
+\end{scope}
+\node[font=\scriptsize\bfseries,color=gray!70!black,anchor=north east] at ([yshift=-0.03cm]docker.south east) {Docker : Spark 3.5 local};
+\node[etape,below=0.75cm of exp] (st) {\textbf{Tableau de bord Streamlit}};
+\foreach \a/\b in {csv/ing,ing/pq,pq/ind,ind/prep,prep/ml,ml/exp,exp/st} \draw[fleche] (\a) -- (\b);
+\end{tikzpicture}
+\caption{Architecture du système.}
+\label{fig:archi}
+\end{figure}
+
+\subsection{Indicateurs et absence de fuite d'information}
+Pour chaque horizon, une ligne décrit une inscription (module, session, étudiant) avec 25 variables : profil
+(genre, région, niveau d'études, indice de défavorisation IMD, âge, handicap, tentatives précédentes, crédits,
+date d'inscription), activité avant $L$ (clics totaux, jours actifs, clics de la dernière semaine, clics par
+type de ressource, jours depuis la dernière activité) et travail rendu avant $L$ (devoirs dus, rendus, en
+retard, manquants, note moyenne et indicateur \og a une note \fg{}). Quatre règles garantissent que le modèle
+ne voit que ce qu'un enseignant saurait à la date $L$ : seules les lignes datées avant $L$ sont utilisées ;
+les étudiants déjà désinscrits à $L$ sont exclus ; le résultat final ne sert qu'à construire l'étiquette ;
+le découpage est \textbf{temporel}, avec un entraînement sur 2013 et un test sur 2014.
+
+Les tables obtenues comptent 28\,128, 27\,553 et 26\,532 inscriptions à 2, 4 et 8 semaines. La part
+d'étudiants à risque baisse avec l'horizon, puisque les abandons précoces sortent de la table
+(tableau~\ref{tab:classes}) : le déséquilibre est réel mais modéré.
+
+\begin{table}[h]
+\centering
+\small
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{lccc}
+\toprule
+\textbf{Horizon} & \textbf{Inscriptions} & \textbf{Entraînement 2013} & \textbf{Test 2014} \\
+\midrule
+S2 (14 j) & 28\,128 & 45,7~\% & 45,0~\% \\
+S4 (28 j) & 27\,553 & 44,4~\% & 44,0~\% \\
+S8 (56 j) & 26\,532 & 42,5~\% & 41,6~\% \\
+\bottomrule
+\end{tabular}}
+\caption{Taille des tables et part d'étudiants à risque.}
+\label{tab:classes}
+\end{table}
+
+\subsection{Modèles}
+Chaque modèle est un \code{Pipeline} MLlib qui encode les variables catégorielles (\code{StringIndexer} puis
+\code{OneHotEncoder}), complète la date d'inscription manquante par la médiane (\code{Imputer}) et assemble
+les variables (\code{VectorAssembler}). Les deux modèles linéaires reçoivent en plus des variables
+centrées-réduites (\code{StandardScaler}), auxquelles ils sont sensibles ; les arbres comparent des seuils
+variable par variable et n'en ont pas besoin. Les hyperparamètres par défaut sont :
+\begin{itemize}\setlength\itemsep{0pt}
+  \item \textbf{régression logistique} (référence) : régularisation $\lambda=0{,}01$, 100 itérations ;
+  \item \textbf{arbre de décision} (règles) : profondeur 8, au moins 20 exemples par feuille ;
+  \item \textbf{Random Forest} (ensemble) : 200 arbres de profondeur 10 ;
+  \item \textbf{Gradient-Boosted Trees} : 50 itérations, profondeur 5, pas 0,1 ;
+  \item \textbf{SVM linéaire} (marge maximale) : $\lambda=0{,}01$, 100 itérations.
+\end{itemize}
+
+\subsection{Déséquilibre des classes}
+Trois variantes sont comparées, appliquées à l'entraînement seulement (le test garde sa distribution réelle) :
+(a) \textbf{sans correction} ; (b) \textbf{pondération} : chaque exemple de la classe $c$ reçoit le poids
+$w_c = n / (2\,n_c)$, de sorte que les deux classes pèsent autant au total (paramètre \code{weightCol} de
+MLlib) ; (c) \textbf{sous-échantillonnage} : la classe majoritaire est tirée au hasard
+(\code{sampleBy}) jusqu'à la taille de la classe minoritaire.
+
+\subsection{Optimisation des hyperparamètres}
+Pour les trois modèles les plus performants, un \code{CrossValidator} à 3 plis explore une grille sur
+l'entraînement 2013 seulement : régularisation $\{0{,}001 ; 0{,}01 ; 0{,}1\}$ $\times$ mélange L1/L2
+$\{0 ; 0{,}5\}$ pour la régression logistique ; nombre d'arbres $\{100 ; 200\}$ $\times$ profondeur
+$\{8 ; 12\}$ pour le Random Forest ; itérations $\{50 ; 100\}$ $\times$ profondeur $\{3 ; 5\}$ pour les GBT.
+La meilleure combinaison (AUC moyenne sur les plis) est réentraînée sur tout 2013, puis évaluée une seule fois
+sur 2014 : le test ne sert jamais à choisir les paramètres.
+
+\subsection{Mesures}
+Les métriques portent sur la classe à risque, au seuil 0,5 : rappel (part des étudiants à risque repérés),
+précision (part des signalements justifiés), F1 et aire sous la courbe ROC (AUC). L'AUC est calculée sur la
+probabilité prédite ; le SVM linéaire n'en fournit pas, son AUC est calculée sur la marge. Pour un arbre de
+décision, la sortie brute de MLlib (\code{rawPrediction}) contient les effectifs de la feuille et non un
+score : l'utiliser pour l'AUC la sous-estime fortement (0,55 au lieu de 0,77 à 8 semaines dans nos essais),
+un piège qu'il faut éviter.
+
+Le temps d'entraînement (\code{fit}) et le temps de prédiction (\code{transform} suivi d'une action) sont
+mesurés une fois les données mises en cache, pour ne mesurer que le modèle. Pour le passage à l'échelle, on
+fait varier la part des données d'entraînement (25, 50 et 100~\%) et le nombre de cœurs alloués à Spark
+(\code{local[1]}, \code{local[2]}, \code{local[4]}) ; chaque mesure est répétée trois fois et on retient la
+médiane. L'accélération est le rapport entre le temps avec 1 cœur et le temps avec $n$ cœurs.
+
+% =====================================================================
+\section{Expérimentations et résultats}
+\label{sec:resultats}
+
+Les expériences sont exécutées sur un ordinateur portable, dans un conteneur Docker disposant de 8 cœurs,
+avec Spark~3.5 en mode local et 4~Go de mémoire pour le driver.
+
+\subsection{Comparaison des cinq algorithmes (Q1)}
+
+\begin{table}[t]
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{llcccc}
+\toprule
+& \textbf{Modèle} & \textbf{Rappel} & \textbf{Préc.} & \textbf{F1} & \textbf{AUC} \\
+\midrule
+\multirow{5}{*}{S2} & Rég. logistique & 0,510 & 0,662 & \textbf{0,576} & \textbf{0,716} \\
+& Arbre de décision     & 0,448 & 0,623 & 0,522 & 0,672 \\
+& Random Forest         & 0,503 & 0,662 & 0,571 & \textbf{0,716} \\
+& GBT                   & \textbf{0,520} & 0,640 & 0,574 & 0,699 \\
+& SVM linéaire          & 0,493 & \textbf{0,666} & 0,567 & 0,714 \\
+\midrule
+\multirow{5}{*}{S4} & Rég. logistique & 0,557 & 0,700 & 0,620 & 0,761 \\
+& Arbre de décision     & 0,643 & 0,635 & 0,639 & 0,731 \\
+& Random Forest         & 0,602 & 0,694 & \textbf{0,645} & \textbf{0,766} \\
+& GBT                   & \textbf{0,645} & 0,644 & \textbf{0,645} & 0,751 \\
+& SVM linéaire          & 0,533 & \textbf{0,712} & 0,610 & 0,758 \\
+\midrule
+\multirow{5}{*}{S8} & Rég. logistique & 0,568 & 0,782 & 0,658 & \textbf{0,813} \\
+& Arbre de décision     & 0,588 & 0,695 & 0,637 & 0,766 \\
+& Random Forest         & \textbf{0,608} & 0,730 & \textbf{0,664} & 0,804 \\
+& GBT                   & \textbf{0,608} & 0,705 & 0,653 & 0,794 \\
+& SVM linéaire          & 0,541 & \textbf{0,796} & 0,644 & 0,807 \\
+\bottomrule
+\end{tabular}
+\caption{Métriques sur les sessions 2014 (seuil 0,5, sans correction du déséquilibre).}
+\label{tab:modeles}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}
+\begin{axis}[width=0.92\columnwidth,height=5cm,ybar,bar width=4.2pt,ymin=0.6,ymax=0.84,
+  symbolic x coords={S2,S4,S8},xtick=data,enlarge x limits=0.25,ylabel={AUC (test 2014)},
+  ytick={0.6,0.65,0.7,0.75,0.8},grid=major,grid style={gray!20},
+  legend style={font=\scriptsize,draw=none,at={(0.5,1.03)},anchor=south,legend columns=3},area legend,legend cell align=left,
+  /pgf/number format/precision=2]
+\addplot[fill=bleu,draw=none] coordinates {(S2,0.716)(S4,0.761)(S8,0.813)};
+\addplot[fill=violet,draw=none] coordinates {(S2,0.672)(S4,0.731)(S8,0.766)};
+\addplot[fill=orangeS,draw=none] coordinates {(S2,0.716)(S4,0.766)(S8,0.804)};
+\addplot[fill=vert,draw=none] coordinates {(S2,0.699)(S4,0.751)(S8,0.794)};
+\addplot[fill=rouge,draw=none] coordinates {(S2,0.714)(S4,0.758)(S8,0.807)};
+\legend{Rég. logistique,Arbre,Random Forest,GBT,SVM linéaire}
+\end{axis}
+\end{tikzpicture}
+\caption{AUC des cinq algorithmes selon l'horizon de prédiction.}
+\label{fig:auc}
+\end{figure}
+
+Le tableau~\ref{tab:modeles} et la figure~\ref{fig:auc} montrent trois résultats.
+
+\paragraph{L'horizon compte plus que l'algorithme.} Pour tous les modèles, l'AUC gagne de 0,04 à 0,06 entre 2 et
+4 semaines, puis encore de 0,035 à 0,05 à 8 semaines. À 2 semaines, presque aucun devoir n'est encore dû : le modèle ne
+dispose que du profil et des clics. À 8 semaines, les premières notes et les devoirs non rendus apportent le
+signal le plus fort. Seuls trois modèles, à 8 semaines, dépassent une AUC de 0,80.
+
+\paragraph{Linéaires et ensembles font jeu égal.} À chaque horizon, régression logistique, SVM linéaire,
+Random Forest et GBT sont à moins de 0,02 d'AUC les uns des autres. La régression logistique a la meilleure
+AUC à 8 semaines (0,813), le Random Forest le meilleur F1 (0,664). Le SVM linéaire est le plus précis
+(0,796) mais repère le moins d'étudiants à risque. Le gain des ensembles d'arbres sur les modèles linéaires
+est donc faible, ce qui suggère des relations surtout monotones entre les indicateurs et le risque.
+
+\paragraph{L'arbre seul est en retrait.} L'arbre de décision perd environ 0,04 d'AUC sur le meilleur modèle : ses probabilités ne
+prennent que quelques valeurs, une par feuille, ce qui classe mal les étudiants entre eux. Il reste en
+revanche le plus rapide et le plus lisible.
+
+\subsection{Effet du déséquilibre des classes (Q2)}
+
+\begin{table}[t]
+\centering
+\small
+\setlength{\tabcolsep}{3.5pt}
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{lcccccc}
+\toprule
+& \multicolumn{2}{c}{\textbf{Sans corr.}} & \multicolumn{2}{c}{\textbf{Pondération}} & \multicolumn{2}{c}{\textbf{Sous-éch.}} \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}\cmidrule(lr){6-7}
+\textbf{Modèle} & R & F1 & R & F1 & R & F1 \\
+\midrule
+Rég. logistique & 0,568 & 0,658 & 0,649 & \textbf{0,683} & 0,644 & 0,681 \\
+Arbre           & 0,588 & 0,637 & 0,670 & 0,653 & 0,700 & 0,664 \\
+Random Forest   & 0,608 & 0,664 & 0,676 & 0,681 & \textbf{0,702} & 0,682 \\
+GBT             & 0,608 & 0,653 & 0,677 & 0,670 & 0,687 & 0,668 \\
+SVM linéaire    & 0,541 & 0,644 & 0,630 & 0,677 & 0,627 & 0,676 \\
+\bottomrule
+\end{tabular}}
+\caption{Rappel (R) et F1 à 8 semaines selon le traitement du déséquilibre.}
+\label{tab:deseq}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}
+\begin{axis}[width=0.9\columnwidth,height=4.6cm,ybar,bar width=5pt,ymin=0.5,ymax=0.73,
+  symbolic x coords={RL,Arbre,RF,GBT,SVM},xtick=data,enlarge x limits=0.13,ylabel={Rappel (S8)},
+  grid=major,grid style={gray!20},
+  legend style={font=\scriptsize,draw=none,at={(0.5,1.03)},anchor=south,legend columns=3},area legend,legend cell align=left]
+\addplot[fill=gris,draw=none] coordinates {(RL,0.568)(Arbre,0.588)(RF,0.608)(GBT,0.608)(SVM,0.541)};
+\addplot[fill=bleu,draw=none] coordinates {(RL,0.649)(Arbre,0.670)(RF,0.676)(GBT,0.677)(SVM,0.630)};
+\addplot[fill=orangeS,draw=none] coordinates {(RL,0.644)(Arbre,0.700)(RF,0.702)(GBT,0.687)(SVM,0.627)};
+\legend{Sans correction,Pondération,Sous-échantillonnage}
+\end{axis}
+\end{tikzpicture}
+\caption{Rappel à 8 semaines selon le traitement du déséquilibre.}
+\label{fig:deseq}
+\end{figure}
+
+Malgré un déséquilibre modéré, les deux corrections augmentent le rappel et le F1 de \emph{tous} les modèles à
+\emph{tous} les horizons. À 8 semaines (tableau~\ref{tab:deseq}, figure~\ref{fig:deseq}), le rappel gagne de
+7 à 9 points avec la pondération et de 8 à 11 points avec le sous-échantillonnage (Random Forest :
+0,608 $\to$ 0,702) ; le meilleur F1 est obtenu par la régression logistique pondérée (0,683). La contrepartie
+est une précision plus faible : on signale davantage d'étudiants, dont plus à tort. L'AUC, qui ne dépend pas
+du seuil, varie très peu (arbre : 0,766, 0,759 et 0,765).
+
+Ce résultat s'interprète simplement : rééquilibrer revient à déplacer le seuil de décision vers la classe à
+risque. Pour la régression logistique à 8 semaines, abaisser le seuil de 0,5 à 0,4 sans correction donne
+d'ailleurs un compromis voisin (rappel 0,676, précision 0,701). Les deux corrections sont équivalentes en
+qualité ; le sous-échantillonnage a l'avantage de réduire la taille de l'entraînement, la pondération celui
+de conserver toutes les données. Pour un usage pédagogique, où manquer un étudiant à risque coûte plus
+qu'un contact inutile, une correction du déséquilibre est recommandée.
+
+\subsection{Optimisation des hyperparamètres (Q3)}
+
+\begin{table}[h]
+\centering
+\small
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{lccc}
+\toprule
+\textbf{Modèle} & \textbf{S2} & \textbf{S4} & \textbf{S8} \\
+\midrule
+Rég. logistique & 0,716 $\to$ 0,705 & 0,761 $\to$ 0,756 & 0,813 $\to$ 0,808 \\
+Random Forest   & 0,716 $\to$ 0,716 & 0,766 $\to$ 0,767 & 0,804 $\to$ 0,803 \\
+GBT             & 0,699 $\to$ \textbf{0,708} & 0,751 $\to$ \textbf{0,767} & 0,794 $\to$ \textbf{0,804} \\
+\bottomrule
+\end{tabular}}
+\caption{AUC sur 2014 avant et après validation croisée.}
+\label{tab:cv}
+\end{table}
+
+La validation croisée (tableau~\ref{tab:cv}) n'améliore nettement que les GBT, de 0,9 à 1,6 point d'AUC, en
+retenant, à 8 semaines, des arbres moins profonds et plus nombreux (100 itérations, profondeur 3), ce qui limite le
+sur-apprentissage. Le Random Forest est insensible à la grille. La régression logistique perd même un demi à
+un point sur 2014 : la combinaison qui maximise l'AUC moyenne sur les plis de 2013 n'est pas la meilleure
+pour 2014. Ce léger décalage s'explique par la différence entre les deux années (plus d'abandons en 2014) ;
+la validation croisée aléatoire sur 2013 ne reproduit pas ce changement de population. Après réglage, GBT
+rejoint le Random Forest, sans dépasser la régression logistique à 8 semaines.
+
+\subsection{Temps d'exécution et passage à l'échelle (Q4)}
+
+\begin{table}[t]
+\centering
+\small
+\setlength{\tabcolsep}{3.5pt}
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{lccccc}
+\toprule
+& \multicolumn{3}{c}{\textbf{Temps (s), 100~\%}} & \multicolumn{2}{c}{\textbf{Accél. à 4 cœurs}} \\
+\cmidrule(lr){2-4}\cmidrule(lr){5-6}
+\textbf{Modèle} & 1 cœur & 2 cœurs & 4 cœurs & 25~\% & 100~\% \\
+\midrule
+Rég. logistique & 2,85 & 2,73 & 2,95 & 1,31 & 0,97 \\
+Arbre           & 1,99 & 1,80 & 1,88 & 1,31 & 1,06 \\
+Random Forest   & 25,57 & 21,70 & 20,87 & 1,24 & \textbf{1,23} \\
+GBT             & 12,58 & 12,04 & 14,10 & 0,95 & 0,89 \\
+SVM linéaire    & 5,82 & 5,82 & 6,73 & 0,90 & 0,87 \\
+\bottomrule
+\end{tabular}}
+\caption{Temps d'entraînement à 8 semaines (médiane de 3 mesures) et accélération avec 4 cœurs par rapport à
+1 cœur.}
+\label{tab:temps}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}
+\begin{axis}[width=0.92\columnwidth,height=4.8cm,xlabel={Part des données d'entraînement 2013},
+  ylabel={Temps d'entraînement (s)},xtick={25,50,100},xticklabels={25~\%,50~\%,100~\%},
+  ymin=0,ymax=28,grid=major,grid style={gray!20},
+  legend style={font=\scriptsize,draw=none,at={(0.5,-0.32)},anchor=north,legend columns=2},legend cell align=left]
+\addplot[thick,color=orangeS,mark=*,mark size=1.4pt] coordinates {(25,11.57)(50,16.83)(100,25.57)};
+\addplot[thick,color=orangeS,dashed,mark=square*,mark size=1.4pt] coordinates {(25,9.33)(50,14.21)(100,20.87)};
+\addplot[thick,color=vert,mark=*,mark size=1.4pt] coordinates {(25,12.17)(50,11.65)(100,12.58)};
+\addplot[thick,color=vert,dashed,mark=square*,mark size=1.4pt] coordinates {(25,12.85)(50,15.64)(100,14.10)};
+\addplot[thick,color=rouge,mark=*,mark size=1.4pt] coordinates {(25,6.08)(50,5.45)(100,5.82)};
+\addplot[thick,color=bleu,mark=*,mark size=1.4pt] coordinates {(25,3.46)(50,2.64)(100,2.85)};
+\legend{RF 1 cœur,RF 4 cœurs,GBT 1 cœur,GBT 4 cœurs,SVM 1 cœur,Rég. log. 1 cœur}
+\end{axis}
+\end{tikzpicture}
+\caption{Temps d'entraînement à 8 semaines selon la taille des données et le nombre de cœurs.}
+\label{fig:echelle}
+\end{figure}
+
+\paragraph{Coût des modèles.} À 8 semaines, avec 100~\% des données (environ 11\,400 inscriptions
+d'entraînement) et un seul cœur, l'arbre s'entraîne en 2~s, la régression logistique en 3~s, le SVM en 6~s,
+les GBT en 13~s et le Random Forest (200 arbres) en 26~s (tableau~\ref{tab:temps}). La validation croisée
+multiplie ce coût par le nombre de combinaisons et de plis (12 à 18 entraînements). Le meilleur modèle en AUC,
+la régression logistique, est donc aussi l'un des moins coûteux.
+
+\paragraph{Taille des données.} Seul le temps du Random Forest croît nettement avec la taille des données
+(de 11,6 à 25,6~s entre 25 et 100~\%, figure~\ref{fig:echelle}). Celui des autres modèles reste presque
+constant : à ce volume, il est dominé par des coûts fixes (planification des tâches Spark, passes
+successives sur les données) plutôt que par le calcul lui-même.
+
+\paragraph{Nombre de cœurs.} Le parallélisme aide peu. Sur toutes les données, le Random Forest, dont les arbres sont
+indépendants, est le seul à gagner nettement (accélération de 1,23 avec 4 cœurs), loin de l'idéal de 4. Les GBT et le SVM
+sont même \emph{plus lents} avec 4 cœurs (accélération de 0,87 à 0,95) : les itérations du boosting et de
+l'optimiseur du SVM sont séquentielles, et chaque itération lance des tâches trop petites pour compenser le
+coût de coordination et d'agrégation entre cœurs. Conformément à la loi d'Amdahl~\cite{amdahl1967}, la part
+non parallélisable domine sur ce volume. Le passage à l'échelle de Spark n'est donc pas nécessaire pour
+\emph{entraîner} les modèles sur OULAD ; il est en revanche justifié en amont, pour la préparation des plus
+de 10 millions de lignes de clics, et le deviendrait pour des volumes de plusieurs universités.
+
+\subsection{Discussion et limites}
+Pour répondre à la question de recherche : avec Spark MLlib, une détection fiable (AUC $\geq$ 0,80) est
+possible à partir de 8 semaines, avec un modèle simple et rapide (régression logistique) ; une correction du
+déséquilibre est utile pour repérer davantage d'étudiants à risque. Plusieurs limites demeurent. La
+population change avec l'horizon, puisque les abandons précoces sont exclus. L'étiquette regroupe échec et
+abandon, qui n'appellent pas les mêmes actions. Les mesures de temps proviennent d'une seule machine en mode
+local et d'un volume modeste ; elles ne disent rien du comportement sur un vrai cluster. Enfin, les données
+proviennent d'une seule université et de 2013-2014.
+
+% =====================================================================
+\section{Conclusion et perspectives}
+\label{sec:conclusion}
+Nous avons construit avec Apache Spark un système complet de détection précoce des étudiants à risque, de
+l'ingestion des traces brutes d'OULAD jusqu'à un tableau de bord, et comparé cinq algorithmes de MLlib à
+trois horizons. Les résultats montrent que l'horizon de prédiction compte davantage que le choix de
+l'algorithme : l'AUC passe de 0,72 à 2 semaines à 0,81 à 8 semaines. Les modèles linéaires et les ensembles
+d'arbres font jeu égal, la régression logistique offrant le meilleur compromis entre qualité, coût et
+lisibilité. Même modéré, le déséquilibre des classes mérite d'être corrigé : la pondération ou le
+sous-échantillonnage augmentent le rappel de 7 à 11 points. La validation croisée ne profite nettement
+qu'aux GBT. Enfin, sur ce volume, ajouter des cœurs apporte peu, car le coût de coordination de Spark domine.
+
+\paragraph{Perspectives.} (1) Exécuter le pipeline sur un cluster et sur des données répliquées pour mesurer
+le passage à l'échelle à un volume où le calcul domine. (2) Comparer avec le sur-échantillonnage synthétique
+(SMOTE) et un choix explicite du seuil selon les moyens de l'équipe pédagogique. (3) Valider les
+hyperparamètres par un découpage temporel plutôt qu'aléatoire. (4) Prédire séparément l'abandon et l'échec,
+et ajouter des indicateurs de tendance de l'activité.
+
+% =====================================================================
+\small
+\begin{thebibliography}{99}\setlength\itemsep{1pt}
+
+\bibitem{aljohani2019} N.~R. Aljohani, A.~Fayoumi, S.-U. Hassan.
+Predicting at-risk students using clickstream data in the virtual learning environment.
+\emph{Sustainability}, 11(24):7238, 2019.
+
+\bibitem{amdahl1967} G.~M. Amdahl.
+Validity of the single processor approach to achieving large scale computing capabilities.
+\emph{AFIPS Spring Joint Computer Conference}, p.~483--485, 1967.
+
+\bibitem{baker2014} R.~S. Baker, P.~S. Inventado.
+Educational data mining and learning analytics.
+In \emph{Learning Analytics}, Springer, p.~61--75, 2014.
+
+\bibitem{breiman1984} L.~Breiman, J.~Friedman, R.~Olshen, C.~Stone.
+\emph{Classification and Regression Trees}. Wadsworth, 1984.
+
+\bibitem{breiman2001} L.~Breiman.
+Random forests. \emph{Machine Learning}, 45(1):5--32, 2001.
+
+\bibitem{chawla2002} N.~V. Chawla, K.~W. Bowyer, L.~O. Hall, W.~P. Kegelmeyer.
+SMOTE: synthetic minority over-sampling technique.
+\emph{Journal of Artificial Intelligence Research}, 16:321--357, 2002.
+
+\bibitem{cortes1995} C.~Cortes, V.~Vapnik.
+Support-vector networks. \emph{Machine Learning}, 20(3):273--297, 1995.
+
+\bibitem{friedman2001} J.~H. Friedman.
+Greedy function approximation: a gradient boosting machine.
+\emph{Annals of Statistics}, 29(5):1189--1232, 2001.
+
+\bibitem{he2009} H.~He, E.~A. Garcia.
+Learning from imbalanced data.
+\emph{IEEE Transactions on Knowledge and Data Engineering}, 21(9):1263--1284, 2009.
+
+\bibitem{hlosta2017} M.~Hlosta, Z.~Zdrahal, J.~Zendulka.
+Ouroboros: early identification of at-risk students without models based on legacy data.
+\emph{Proc. 7th International Learning Analytics \& Knowledge Conference (LAK)}, p.~6--15, 2017.
+
+\bibitem{kuzilek2017} J.~Kuzilek, M.~Hlosta, Z.~Zdrahal.
+Open University Learning Analytics dataset.
+\emph{Scientific Data}, 4:170171, 2017.
+
+\bibitem{marbouti2016} F.~Marbouti, H.~A. Diefes-Dux, K.~Madhavan.
+Models for early prediction of at-risk students in a course using standards-based grading.
+\emph{Computers \& Education}, 103:1--15, 2016.
+
+\bibitem{meng2016} X.~Meng et al.
+MLlib: machine learning in Apache Spark.
+\emph{Journal of Machine Learning Research}, 17(34):1--7, 2016.
+
+\bibitem{waheed2020} H.~Waheed, S.-U. Hassan, N.~R. Aljohani, J.~Hardman, S.~Alelyani, R.~Nawaz.
+Predicting academic performance of students from VLE big data using deep learning models.
+\emph{Computers in Human Behavior}, 104:106189, 2020.
+
+\bibitem{wolff2013} A.~Wolff, Z.~Zdrahal, A.~Nikolov, M.~Pantucek.
+Improving retention: predicting at-risk students by analysing clicking behaviour in a virtual learning
+environment. \emph{Proc. 3rd International Conference on Learning Analytics and Knowledge (LAK)},
+p.~145--149, 2013.
+
+\bibitem{zaharia2012} M.~Zaharia et al.
+Resilient distributed datasets: a fault-tolerant abstraction for in-memory cluster computing.
+\emph{Proc. 9th USENIX Symposium on Networked Systems Design and Implementation (NSDI)}, 2012.
+
+\bibitem{zaharia2016} M.~Zaharia et al.
+Apache Spark: a unified engine for big data processing.
+\emph{Communications of the ACM}, 59(11):56--65, 2016.
+
+\end{thebibliography}
+
+\end{document}
